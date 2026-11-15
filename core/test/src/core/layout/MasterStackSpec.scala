@@ -233,22 +233,22 @@ class MasterStackSpec extends ScalaCheckSuite:
     assertEquals(KeyBindingMap.default.dispatch(event), DecreaseMasterRatio)
   }
 
-  test("KeyBindingMap.default dispatches Super+L (0x006c) to IncreaseMasterRatio") {
-    val event = KeyEvent(KeySym(0x006c), Modifiers.Super, Pressed)
+  test("KeyBindingMap.default dispatches Super+Ctrl+L (0x006c) to IncreaseMasterRatio") {
+    val event = KeyEvent(KeySym(0x006c), Modifiers.Super | Modifiers.Ctrl, Pressed)
     assertEquals(KeyBindingMap.default.dispatch(event), IncreaseMasterRatio)
   }
 
-  test("KeyBindingMap.default dispatches Super+Shift+H (0x0068) to DecreaseMasterCount") {
+  test("KeyBindingMap.default dispatches Super+Shift+H (0x0068) to IncreaseMasterCount") {
     val event = KeyEvent(KeySym(0x0068), Modifiers.Super | Modifiers.Shift, Pressed)
-    assertEquals(KeyBindingMap.default.dispatch(event), DecreaseMasterCount)
-  }
-
-  test("KeyBindingMap.default dispatches Super+Shift+L (0x006c) to IncreaseMasterCount") {
-    val event = KeyEvent(KeySym(0x006c), Modifiers.Super | Modifiers.Shift, Pressed)
     assertEquals(KeyBindingMap.default.dispatch(event), IncreaseMasterCount)
   }
 
-  // ── TEST-001 regression: remainder distribution ──────────────────────
+  test("KeyBindingMap.default dispatches Super+Shift+L (0x006c) to DecreaseMasterCount") {
+    val event = KeyEvent(KeySym(0x006c), Modifiers.Super | Modifiers.Shift, Pressed)
+    assertEquals(KeyBindingMap.default.dispatch(event), DecreaseMasterCount)
+  }
+
+  // ── Regression: remainder distribution ───────────────────────────────
 
   test("remainder distribution: 3-window stack column of height 100 gives tiles 33, 33, 34") {
     // 3 stack windows in a column of height 100:

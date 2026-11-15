@@ -212,3 +212,33 @@ class InputHandlerSpec extends ScalaCheckSuite:
     )
     assertEquals(s2.outputs(out1).usableArea, newArea)
   }
+
+  test("WindowGeometryChanged delegates to WindowHandler: mapped window updated with no effects") {
+    val s0 = stateWithOutput
+    val (s1, _, id) = run(s0)(WindowHandler.createWindow(Some("w"), None))
+    val (s2, _, _) = run(s1)(WindowHandler.mapWindow(id, out1, Some("w"), None))
+    val geometry = Rect(10, 42, 800, 600)
+    val (s3, effects, _) = run(s2)(
+      InputHandler.handle(InputEvent.WindowGeometryChanged(id, geometry))
+    )
+    assertEquals(s3.outputs(out1).active.windows.get(id).map(_.geometry), Some(geometry))
+    assertEquals(effects.toSeq, Seq.empty)
+  }
+
+  test("WindowGeometryChanged on an unknown id leaves the state unchanged") {
+    val s0 = stateWithOutput
+    val (s1, _, _) = run(s0)(
+      InputHandler.handle(InputEvent.WindowGeometryChanged(WindowId(999), Rect(10, 42, 800, 600)))
+    )
+    assertEquals(s1, s0)
+  }
+
+  test("OutputGeometryChanged delegates to OutputHandler: layout position updated") {
+    val (s1, _, _) = run(CompositorState.empty)(
+      InputHandler.handle(InputEvent.OutputAdded(out1, 1920, 1080, 0, 0))
+    )
+    val (s2, _, _) = run(s1)(
+      InputHandler.handle(InputEvent.OutputGeometryChanged(out1, 1920, 1080, 1920, 1080))
+    )
+    assertEquals((s2.outputs(out1).layoutX, s2.outputs(out1).layoutY), (1920, 1080))
+  }

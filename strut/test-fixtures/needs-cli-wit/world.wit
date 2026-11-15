@@ -1,0 +1,9 @@
+// Fixture: a widget built against a world wider than `widget-pure`.
+// The pure-tier linker defines `host` only, so instantiation must fail on the
+// `wasi:cli/environment` import before any guest code runs.
+package strut:fixture;
+
+world needs-cli {
+  include strut:widget/widget-pure@0.1.0;
+  import wasi:cli/environment@0.2.0;
+}

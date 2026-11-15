@@ -42,7 +42,7 @@ object DamageRegion:
     def boundingBox: Option[Rect] =
       val nonEmpty = self.filterNot(_.isEmpty)
       if nonEmpty.isEmpty then None
-      else Some(nonEmpty.reduce(_ union _))
+      else Some(nonEmpty.reduce((a, b) => a.union(b)))
 
     /** Total area covered (may double-count overlapping regions). */
     def area: Long =

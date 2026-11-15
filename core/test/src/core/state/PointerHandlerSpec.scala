@@ -110,6 +110,48 @@ class PointerHandlerSpec extends ScalaCheckSuite:
     assert(!seq.exists(_.isInstanceOf[ShellEffect.PointerEnter]),   s"did not expect PointerEnter in $seq")
   }
 
+  test("PointerMoved with SurfaceFocus (first) emits SurfaceEnter and sets pointerOnSurface") {
+    val (s, effects, _) = run(CompositorState.empty)(
+      InputHandler.handle(InputEvent.PointerMoved(10.0, 20.0, 100L, SurfaceFocus(Vec2(1.0, 2.0))))
+    )
+    val seq = effects.toSeq
+    assert(seq.contains(ShellEffect.SurfaceEnter(1.0, 2.0)), s"expected SurfaceEnter(1.0, 2.0) in $seq")
+    assertEquals(s.pointerOnSurface, true)
+  }
+
+  test("PointerMoved with SurfaceFocus (second, already on surface) emits PointerMotion not SurfaceEnter") {
+    val s0 = CompositorState.empty.copy(pointerOnSurface = true)
+    val (_, effects, _) = run(s0)(
+      InputHandler.handle(InputEvent.PointerMoved(10.0, 20.0, 100L, SurfaceFocus(Vec2(1.0, 2.0))))
+    )
+    val seq = effects.toSeq
+    assert(seq.contains(ShellEffect.PointerMotion(100L, 1.0, 2.0)), s"expected PointerMotion(100, 1.0, 2.0) in $seq")
+    assert(!seq.exists(_.isInstanceOf[ShellEffect.SurfaceEnter]), s"did not expect SurfaceEnter in $seq")
+  }
+
+  test("PointerMoved with SurfaceFocus then NoFocus clears pointerOnSurface and emits ClearPointerFocus") {
+    val s0 = CompositorState.empty.copy(pointerOnSurface = true)
+    val (s1, effects, _) = run(s0)(
+      InputHandler.handle(InputEvent.PointerMoved(10.0, 20.0, 100L, NoFocus))
+    )
+    val seq = effects.toSeq
+    assert(seq.contains(ShellEffect.ClearPointerFocus), s"expected ClearPointerFocus in $seq")
+    assertEquals(s1.pointerOnSurface, false)
+  }
+
+  test("PointerMoved with window Focus then SurfaceFocus emits SurfaceEnter and clears pointerFocus") {
+    val s0 = stateWithOutput
+    val (s1, _, id) = run(s0)(WindowHandler.createWindow(Some("w"), None))
+    val (s2, _, _)  = run(s1)(WindowHandler.mapWindow(id, out1, Some("w"), None))
+    val s3           = s2.copy(pointerFocus = Some(id))
+    val (s4, effects, _) = run(s3)(
+      InputHandler.handle(InputEvent.PointerMoved(10.0, 20.0, 100L, SurfaceFocus(Vec2(3.0, 4.0))))
+    )
+    val seq = effects.toSeq
+    assert(seq.contains(ShellEffect.SurfaceEnter(3.0, 4.0)), s"expected SurfaceEnter(3.0, 4.0) in $seq")
+    assertEquals(s4.pointerFocus, None)
+  }
+
   test("PointerMoved with Moving grab emits MoveWindow with correct geometry") {
     val id   = WindowId(1L)
     val grab = GrabState.Moving(id, startCursorX = 0.0, startCursorY = 0.0, startX = 100, startY = 200)
@@ -216,4 +258,42 @@ class PointerHandlerSpec extends ScalaCheckSuite:
       !effects.toSeq.exists(_.isInstanceOf[ShellEffect.SetKeyboardFocus]),
       s"did not expect SetKeyboardFocus in ${effects.toSeq}"
     )
+  }
+
+  test("PointerButton press with SurfaceFocus only forwards, leaves focused window unchanged") {
+    val s0 = stateWithOutput
+    val (s1, _, id) = run(s0)(WindowHandler.createWindow(Some("w"), None))
+    val (s2, _, _)  = run(s1)(WindowHandler.mapWindow(id, out1, Some("w"), None))
+    val focusedBefore = s2.outputs(out1).active.focus.focused
+    val (s3, effects, _) = run(s2)(
+      InputHandler.handle(
+        InputEvent.PointerButton(
+          button  = 1,
+          pressed = true,
+          time    = 0L,
+          cursorX = 0.0,
+          cursorY = 0.0,
+          focus   = SurfaceFocus(Vec2(0.0, 0.0))
+        )
+      )
+    )
+    assertEquals(s3.outputs(out1).active.focus.focused, focusedBefore)
+    assertEquals(effects.toSeq, Seq(ShellEffect.ForwardPointerButton(0L, 1, true)))
+  }
+
+  test("PointerButton Super+left press over SurfaceFocus starts no grab") {
+    val (s1, _, _) = run(CompositorState.empty)(
+      InputHandler.handle(
+        InputEvent.PointerButton(
+          button    = MouseBinding.BtnLeft,
+          pressed   = true,
+          time      = 0L,
+          cursorX   = 0.0,
+          cursorY   = 0.0,
+          focus     = SurfaceFocus(Vec2(0.0, 0.0)),
+          modifiers = Modifiers.Super
+        )
+      )
+    )
+    assertEquals(s1.grabState, None)
   }

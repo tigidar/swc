@@ -1,0 +1,24 @@
+// Fixture WIT: a stand-in `strut:widget@0.1.0` whose `widget`
+// interface lacks `render` — wit-component requires every export of the
+// real interface, so a component missing one can only be built against a
+// narrower copy. `strut --plugin-check` must refuse it before
+// instantiation: exit 1, `missing export: render`.
+package strut:widget@0.1.0;
+
+interface types {
+  record size  { w: u32, h: u32 }
+  record point { x: s32, y: s32 }
+  record button-ev { at: point, button: u32, pressed: bool }
+  variant input { tick(u64), enter(point), leave, motion(point), button(button-ev) }
+}
+
+interface widget {
+  use types.{input, size};
+  init: func(max: size) -> result<_, string>;
+  poll-interval-ms: func() -> u32;
+  handle: func(ev: input) -> bool;
+}
+
+world no-render {
+  export widget;
+}

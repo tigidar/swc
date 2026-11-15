@@ -1,135 +1,15 @@
 package core.ipc
 
 import munit.FunSuite
-import munit.ScalaCheckSuite
-import org.scalacheck.Prop.*
-import org.scalacheck.{Arbitrary, Gen}
 import core.windows.WindowId
-import core.state.{CompositorConfig, CompositorState, ShellEffect, EventHandler, WindowHandler, OutputHandler}
+import core.state.{CompositorConfig, CompositorState, ScratchSlot, ShellEffect, EventHandler, WindowHandler, OutputHandler}
 import core.output.{OutputId, WorkspaceId}
 import kyo.Abort
+import swc.ipc.*
 
-// ── IpcCodec unit tests ──────────────────────────────────────────────────────
+// ── IpcDispatch unit tests (the IpcCodec tests live in swc-ipc) ───────────
 
 class IpcSpec extends FunSuite:
-
-  // ── IpcCodec.parse ──────────────────────────────────────────────────────
-
-  test("""parse({"cmd":"list-windows"}) returns Right(ListWindows)""") {
-    assertEquals(IpcCodec.parse("""{"cmd":"list-windows"}"""), Right(ListWindows))
-  }
-
-  test("""parse({"cmd":"get-focused"}) returns Right(GetFocused)""") {
-    assertEquals(IpcCodec.parse("""{"cmd":"get-focused"}"""), Right(GetFocused))
-  }
-
-  test("""parse({"cmd":"close-focused"}) returns Right(CloseFocused)""") {
-    assertEquals(IpcCodec.parse("""{"cmd":"close-focused"}"""), Right(CloseFocused))
-  }
-
-  test("""parse({"cmd":"exit"}) returns Right(Exit)""") {
-    assertEquals(IpcCodec.parse("""{"cmd":"exit"}"""), Right(Exit))
-  }
-
-  test("""parse({"cmd":"spawn","args":["foot","--hold"]}) returns Right(Spawn(...))""") {
-    assertEquals(
-      IpcCodec.parse("""{"cmd":"spawn","args":["foot","--hold"]}"""),
-      Right(Spawn(List("foot", "--hold")))
-    )
-  }
-
-  test("""parse({"cmd":"layout-set-master-ratio","value":0.6}) returns Right(LayoutSetMasterRatio(0.6))""") {
-    IpcCodec.parse("""{"cmd":"layout-set-master-ratio","value":0.6}""") match
-      case Right(LayoutSetMasterRatio(r)) => assertEqualsDouble(r, 0.6, 1e-9)
-      case other => fail(s"Expected Right(LayoutSetMasterRatio(0.6)), got $other")
-  }
-
-  test("""parse({"cmd":"layout-set-master-count","value":2}) returns Right(LayoutSetMasterCount(2))""") {
-    assertEquals(
-      IpcCodec.parse("""{"cmd":"layout-set-master-count","value":2}"""),
-      Right(LayoutSetMasterCount(2))
-    )
-  }
-
-  test("""parse({"cmd":"set-idle-timeout","seconds":600}) returns Right(SetIdleTimeout(600))""") {
-    assertEquals(
-      IpcCodec.parse("""{"cmd":"set-idle-timeout","seconds":600}"""),
-      Right(SetIdleTimeout(600L))
-    )
-  }
-
-  // Exactly the JSON `swcmsg set-screen-off-timeout 600` emits.
-  test("""parse({"cmd":"set-screen-off-timeout","seconds":600}) returns Right(SetScreenOffTimeout(600))""") {
-    assertEquals(
-      IpcCodec.parse("""{"cmd":"set-screen-off-timeout","seconds":600}"""),
-      Right(SetScreenOffTimeout(600L))
-    )
-  }
-
-  test("parse with unknown cmd returns Left") {
-    IpcCodec.parse("""{"cmd":"unknown"}""") match
-      case Left(_)  => () // success
-      case Right(_) => fail("Expected Left for unknown command")
-  }
-
-  test("parse(not json) returns Left") {
-    IpcCodec.parse("not json") match
-      case Left(_)  => () // success
-      case Right(_) => fail("Expected Left for malformed JSON")
-  }
-
-  // ── IpcCodec.encode ──────────────────────────────────────────────────────
-
-  test("encode(WindowsListed(Nil)) contains \"windows\":[]") {
-    val result = IpcCodec.encode(WindowsListed(Nil))
-    assert(result.contains("\"windows\":[]"), s"Missing windows in: $result")
-    assert(result.contains("\"type\":\"windows-listed\""), s"Missing type in: $result")
-  }
-
-  test("encode(WindowsListed(List(WindowInfo(...)))) contains window fields") {
-    val result = IpcCodec.encode(WindowsListed(List(WindowInfo(1L, "foot", "foot", true))))
-    assert(result.contains("\"id\":1"), s"Missing id in: $result")
-    assert(result.contains("\"title\":\"foot\""), s"Missing title in: $result")
-    assert(result.contains("\"appId\":\"foot\""), s"Missing appId in: $result")
-    assert(result.contains("\"mapped\":true"), s"Missing mapped in: $result")
-  }
-
-  test("encode(FocusedWindow(Some(42L))) contains id:42") {
-    val result = IpcCodec.encode(FocusedWindow(Some(42L)))
-    assert(result.contains("\"id\":42"), s"Missing id in: $result")
-    assert(result.contains("\"type\":\"focused-window\""), s"Missing type in: $result")
-  }
-
-  test("encode(FocusedWindow(None)) contains null id") {
-    val result = IpcCodec.encode(FocusedWindow(None))
-    assert(result.contains("\"type\":\"focused-window\""), s"Missing type in: $result")
-  }
-
-  test("encode(Ok) contains type ok") {
-    val result = IpcCodec.encode(Ok)
-    assert(result.contains("\"type\":\"ok\""), s"Missing type in: $result")
-  }
-
-  test("encode(Err(\"bad input\")) contains error message") {
-    val result = IpcCodec.encode(Err("bad input"))
-    assert(result.contains("\"type\":\"err\""), s"Missing type in: $result")
-    assert(result.contains("\"message\":\"bad input\""), s"Missing message in: $result")
-  }
-
-  test("Each encoded string is a single line (no embedded newlines)") {
-    val responses: List[IpcResponse] = List(
-      WindowsListed(Nil),
-      WindowsListed(List(WindowInfo(1L, "t", "a", true))),
-      FocusedWindow(Some(1L)),
-      FocusedWindow(None),
-      Ok,
-      Err("oops")
-    )
-    responses.foreach { r =>
-      val encoded = IpcCodec.encode(r)
-      assert(!encoded.contains('\n'), s"Encoded response contains newline: $encoded")
-    }
-  }
 
   // ── IpcDispatch tests (via EventHandler.run) ─────────────────────────────
 
@@ -168,6 +48,41 @@ class IpcSpec extends FunSuite:
         assertEquals(windows.size, 1)
         assert(windows.exists(w => w.id == WindowId.value(id) && w.title == "w"))
       case other => fail(s"Expected WindowsListed, got $other")
+  }
+
+  // A mapped window whose geometry was never arranged (still the
+  // mapWindow literal Rect(0,0,0,0)) reports geometry = None, not (0,0,0,0) —
+  // a present-but-wrong rect would look authoritative when it is not.
+  test("dispatch(ListWindows) reports geometry = None for a never-arranged window") {
+    val (state, _) = stateWithWindow
+    val (_, _, resp) = dispatch(ListWindows, state)
+    resp match
+      case WindowsListed(List(w)) => assertEquals(w.geometry, None)
+      case other => fail(s"Expected WindowsListed with one window, got $other")
+  }
+
+  test("dispatch(ListWindows) reports geometry = Some(...) once the shell has placed the window") {
+    import core.geometry.Rect
+    import core.state.WindowHandler
+    val (s0, id) = stateWithWindow
+    val (s1, _, _) = EventHandler.run(cfg, s0)(WindowHandler.updateGeometry(id, Rect(10, 42, 800, 600)))
+    val (_, _, resp) = dispatch(ListWindows, s1)
+    resp match
+      case WindowsListed(List(w)) => assertEquals(w.geometry, Some(RectInfo(10, 42, 800, 600)))
+      case other => fail(s"Expected WindowsListed with one window, got $other")
+  }
+
+  test("dispatch(ListWindows) reports the title a client set after the map") {
+    import core.input.InputEvent
+    import core.state.InputHandler
+    val (s0, id) = stateWithWindow
+    val (s1, _, _) = EventHandler.run(cfg, s0)(InputHandler.handle(InputEvent.WindowPropsChanged(id, Some("t2"), Some("bro"))))
+    val (_, _, resp) = dispatch(ListWindows, s1)
+    resp match
+      case WindowsListed(List(w)) =>
+        assertEquals(w.title, "t2")
+        assertEquals(w.appId, "bro")
+      case other => fail(s"Expected WindowsListed with one window, got $other")
   }
 
   test("dispatch(GetFocused) with no focus returns FocusedWindow(None)") {
@@ -223,6 +138,112 @@ class IpcSpec extends FunSuite:
     assertEquals(effects.toSeq, Seq(ShellEffect.SetScreenOffTimeout(0L)))
   }
 
+  // Saturating clamp pins — a huge seconds value (overflow risk at
+  // `* 1000L`) or a value above MaxTimeoutSeconds (wrap risk at the shell's
+  // `ms.toInt`) must clamp, not silently disarm the timer.
+  test("dispatch(SetIdleTimeout(600)) returns Ok and emits SetIdleTimeout(600000)") {
+    val (_, effects, resp) = dispatch(SetIdleTimeout(600L), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetIdleTimeout(600000L)))
+  }
+
+  test("dispatch(SetIdleTimeout(0)) emits SetIdleTimeout(0) (disable live)") {
+    val (_, effects, resp) = dispatch(SetIdleTimeout(0L), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetIdleTimeout(0L)))
+  }
+
+  test("dispatch(SetIdleTimeout(-1)) clamps to disabled (0)") {
+    val (_, effects, resp) = dispatch(SetIdleTimeout(-1L), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetIdleTimeout(0L)))
+  }
+
+  test("dispatch(SetIdleTimeout(2147484)) saturates to MaxTimeoutSeconds * 1000") {
+    val (_, effects, resp) = dispatch(SetIdleTimeout(2147484L), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetIdleTimeout(2147483000L)))
+  }
+
+  test("dispatch(SetIdleTimeout(Long.MaxValue)) saturates, does not overflow negative") {
+    val (_, effects, resp) = dispatch(SetIdleTimeout(Long.MaxValue), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetIdleTimeout(2147483000L)))
+  }
+
+  test("dispatch(SetIdleTimeout(Long.MinValue)) clamps to disabled (0)") {
+    val (_, effects, resp) = dispatch(SetIdleTimeout(Long.MinValue), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetIdleTimeout(0L)))
+  }
+
+  test("dispatch(SetScreenOffTimeout(-1)) clamps to disabled (0)") {
+    val (_, effects, resp) = dispatch(SetScreenOffTimeout(-1L), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetScreenOffTimeout(0L)))
+  }
+
+  test("dispatch(SetScreenOffTimeout(2147484)) saturates to MaxTimeoutSeconds * 1000") {
+    val (_, effects, resp) = dispatch(SetScreenOffTimeout(2147484L), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetScreenOffTimeout(2147483000L)))
+  }
+
+  test("dispatch(SetScreenOffTimeout(Long.MaxValue)) saturates, does not overflow negative") {
+    val (_, effects, resp) = dispatch(SetScreenOffTimeout(Long.MaxValue), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetScreenOffTimeout(2147483000L)))
+  }
+
+  test("dispatch(SetScreenOffTimeout(Long.MinValue)) clamps to disabled (0)") {
+    val (_, effects, resp) = dispatch(SetScreenOffTimeout(Long.MinValue), stateWithOutput)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetScreenOffTimeout(0L)))
+  }
+
+  // Seconds argument, else config screenCycleOffSeconds (default 3 s).
+  test("dispatch(ScreenCycle(Some(5))) returns Ok and emits ScreenCycle(5000)") {
+    val (s0, _) = stateWithWindow
+    val (ns, effects, resp) = dispatch(ScreenCycle(Some(5L)), s0)
+    assertEquals(resp, Ok)
+    assertEquals(effects.toSeq, Seq(ShellEffect.ScreenCycle(5000L)))
+    assertEquals(ns, s0)
+  }
+
+  test("dispatch(ScreenCycle(None)) uses the default 3 s") {
+    val (_, effects, _) = dispatch(ScreenCycle(None), stateWithOutput)
+    assertEquals(effects.toSeq, Seq(ShellEffect.ScreenCycle(3000L)))
+  }
+
+  test("dispatch(ScreenCycle(None)) uses config screenCycleOffSeconds") {
+    val (_, effects, _) = EventHandler.run(cfg.copy(screenCycleOffSeconds = 7L), stateWithOutput)(
+      IpcDispatch.dispatch(ScreenCycle(None)))
+    assertEquals(effects.toSeq, Seq(ShellEffect.ScreenCycle(7000L)))
+  }
+
+  test("dispatch(ScreenCycle) clamps a negative argument to 0 and keeps screenOff") {
+    val off = stateWithOutput.copy(screenOff = true)
+    val (ns, effects, _) = dispatch(ScreenCycle(Some(-4L)), off)
+    assertEquals(effects.toSeq, Seq(ShellEffect.ScreenCycle(0L)))
+    assertEquals(ns.screenOff, true)
+  }
+
+  // The seconds argument saturates instead of overflowing Long.
+  test("dispatch(ScreenCycle(Some(Long.MaxValue))) saturates to MaxTimeoutSeconds * 1000") {
+    val (_, effects, _) = dispatch(ScreenCycle(Some(Long.MaxValue)), stateWithOutput)
+    assertEquals(effects.toSeq, Seq(ShellEffect.ScreenCycle(2147483000L)))
+  }
+
+  test("dispatch(ScreenCycle(Some(9999999999999999L))) saturates to MaxTimeoutSeconds * 1000") {
+    val (_, effects, _) = dispatch(ScreenCycle(Some(9999999999999999L)), stateWithOutput)
+    assertEquals(effects.toSeq, Seq(ShellEffect.ScreenCycle(2147483000L)))
+  }
+
+  test("dispatch(ScreenCycle(Some(-5))) clamps to 0") {
+    val (_, effects, _) = dispatch(ScreenCycle(Some(-5L)), stateWithOutput)
+    assertEquals(effects.toSeq, Seq(ShellEffect.ScreenCycle(0L)))
+  }
+
   test("dispatch(LayoutSetMasterRatio) returns Ok and updates workspace config") {
     val (newState, effects, resp) = dispatch(LayoutSetMasterRatio(0.7), stateWithOutput)
     assertEquals(resp, Ok)
@@ -248,7 +269,22 @@ class IpcSpec extends FunSuite:
         assertEquals(outs.head.width, 1920)
         assertEquals(outs.head.activeWorkspace, 1)
         assert(outs.head.focused)
+        assertEquals(outs.head.usableArea, RectInfo(0, 0, 1920, 1080))
       case other => fail(s"Expected OutputsListed, got $other")
+  }
+
+  // usableArea over IPC tracks OutputHandler.updateUsableArea, the
+  // same sync-back arrangeAllLayers already does for layer-shell exclusive
+  // zones (verified end to end by checks/usable-area-test.sh).
+  test("dispatch(ListOutputs) reports a shrunk usableArea after updateUsableArea") {
+    import core.geometry.Rect
+    val (s1, _, _) = EventHandler.run(cfg, stateWithOutput)(
+      OutputHandler.updateUsableArea(out1, Rect(0, 32, 1920, 1048))
+    )
+    val (_, _, resp) = dispatch(ListOutputs, s1)
+    resp match
+      case OutputsListed(List(o)) => assertEquals(o.usableArea, RectInfo(0, 32, 1920, 1048))
+      case other => fail(s"Expected OutputsListed with one output, got $other")
   }
 
   test("dispatch(GetFocusedOutput) returns focused output name") {
@@ -264,9 +300,48 @@ class IpcSpec extends FunSuite:
     assertEquals(newState.outputs(out1).activeWorkspace, WorkspaceId(3))
   }
 
+  // A client-supplied workspace outside 1-9 is an Err, state untouched.
+  test("dispatch(SwitchWorkspaceCmd(n)) outside 1-9 returns Err and leaves the state") {
+    for n <- List(0, 10, -1, Int.MinValue, Int.MaxValue) do
+      val (newState, effects, resp) = dispatch(SwitchWorkspaceCmd(n), stateWithOutput)
+      assertEquals(resp, Err(IpcDispatch.workspaceOutOfRange(n)))
+      assertEquals(newState, stateWithOutput)
+      assert(effects.isEmpty, effects)
+  }
+
+  test("dispatch(MoveToWorkspaceCmd(n)) outside 1-9 returns Err and leaves the state") {
+    val (state, _) = stateWithWindow
+    for n <- List(0, 10, -1, Int.MinValue, Int.MaxValue) do
+      val (newState, effects, resp) = dispatch(MoveToWorkspaceCmd(n), state)
+      assertEquals(resp, Err(IpcDispatch.workspaceOutOfRange(n)))
+      assertEquals(newState, state)
+      assert(effects.isEmpty, effects)
+  }
+
+  test("dispatch(SwitchWorkspaceCmd(9)) and MoveToWorkspaceCmd(1) stay Ok") {
+    assertEquals(dispatch(SwitchWorkspaceCmd(9), stateWithOutput)._3, Ok)
+    assertEquals(dispatch(MoveToWorkspaceCmd(1), stateWithWindow._1)._3, Ok)
+  }
+
   test("dispatch(FocusOutputCmd(0)) returns Ok") {
     val (_, _, resp) = dispatch(FocusOutputCmd(0), stateWithOutput)
     assertEquals(resp, Ok)
+  }
+
+  // ── Subscribe ────────────────────────────────────────────────────────
+
+  test("dispatch(Subscribe) returns the same first frame as dispatch(GetStatus)") {
+    val (state, _) = stateWithWindow
+    val (_, _, subResp)    = dispatch(Subscribe, state)
+    val (_, _, statusResp) = dispatch(GetStatus, state)
+    assert(subResp.isInstanceOf[StatusResponse])
+    assertEquals(subResp, statusResp)
+  }
+
+  test("dispatch(Subscribe) emits no effects and does not change state") {
+    val (newState, effects, _) = dispatch(Subscribe, stateWithOutput)
+    assertEquals(newState, stateWithOutput)
+    assert(effects.isEmpty)
   }
 
   // ── Abort pipeline (parse + dispatch) ─────────────────────────────────────
@@ -298,82 +373,54 @@ class IpcSpec extends FunSuite:
       case other => fail(s"Expected Success, got $other")
   }
 
-// ── IpcCodec property tests ──────────────────────────────────────────────────
+  // ── Agent view ───────────────────────────────────────────────────────────
 
-class IpcCodecProps extends ScalaCheckSuite:
+  /** State with the agent window parked in the scratch slot. */
+  private def stateWithAgent: (CompositorState, WindowId) =
+    val s0 = stateWithOutput.copy(scratch = ScratchSlot.empty.copy(claimant = Some(42)))
+    val (s1, _, id) = EventHandler.run(cfg, s0)(WindowHandler.createWindow(None, Some("agentica")))
+    val (s2, _, _) = EventHandler.run(cfg, s1)(WindowHandler.mapWindow(id, out1, None, Some("agentica"), Some(42)))
+    (s2, id)
 
-  private val genIpcCommand: Gen[IpcCommand] =
-    Gen.oneOf(
-      Gen.const(ListWindows),
-      Gen.const(GetFocused),
-      Gen.const(CloseFocused),
-      Gen.const(Exit),
-      Gen.listOf(Gen.alphaNumStr.suchThat(_.nonEmpty)).map(Spawn(_)),
-      Gen.choose(0.01, 0.99).map(LayoutSetMasterRatio(_)),
-      Gen.choose(1, 8).map(LayoutSetMasterCount(_)),
-      Gen.const(ListOutputs),
-      Gen.const(GetFocusedOutput),
-      Gen.choose(0, 4).map(FocusOutputCmd(_)),
-      Gen.choose(0, 4).map(MoveToOutputCmd(_)),
-      Gen.choose(1, 9).map(SwitchWorkspaceCmd(_)),
-      Gen.choose(1, 9).map(MoveToWorkspaceCmd(_)),
-      Gen.choose(0.1f, 1.0f).map(GammaSet(_)),
-      Gen.const(GammaResetCmd),
-      Gen.const(GetStatus)
-    )
+  private def agentOf(resp: IpcResponse): Option[AgentView] = resp match
+    case StatusResponse(_, agent) => agent
+    case other                    => fail(s"Expected StatusResponse, got $other")
 
-  given Arbitrary[IpcCommand] = Arbitrary(genIpcCommand)
-
-  property("IpcCommand round-trips through encodeCommand then parse") {
-    forAll { (cmd: IpcCommand) =>
-      val json   = IpcCodec.encodeCommand(cmd)
-      val parsed = IpcCodec.parse(json)
-      parsed == Right(cmd)
-    }
+  test("dispatch(AgentToggle) runs the key's transition and get-status follows") {
+    val (s0, id) = stateWithAgent
+    assertEquals(agentOf(dispatch(GetStatus, s0)._3), Some(AgentView.Hidden))
+    val (s1, e1, r1) = dispatch(AgentToggle, s0)
+    assertEquals(r1, Ok)
+    assert(s1.scratch.shown)
+    assert(e1.toSeq.contains(ShellEffect.ShowScratch(id, out1)))
+    assertEquals(agentOf(dispatch(GetStatus, s1)._3), Some(AgentView.Shown))
+    val (s2, e2, r2) = dispatch(AgentToggle, s1)
+    assertEquals(r2, Ok)
+    assert(!s2.scratch.shown)
+    assert(e2.toSeq.contains(ShellEffect.HideScratch(id)))
+    assertEquals(agentOf(dispatch(GetStatus, s2)._3), Some(AgentView.Hidden))
   }
 
-  private val genIpcResponse: Gen[IpcResponse] =
-    Gen.oneOf(
-      Gen.const(Ok),
-      Gen.alphaNumStr.map(s => Err(s)),
-      Gen.option(Gen.choose(0L, 1000L)).map(FocusedWindow(_)),
-      Gen.listOf(
-        for
-          id     <- Gen.choose(0L, 1000L)
-          title  <- Gen.alphaNumStr
-          appId  <- Gen.alphaNumStr
-          mapped <- Gen.oneOf(true, false)
-        yield WindowInfo(id, title, appId, mapped)
-      ).map(WindowsListed(_)),
-      Gen.option(Gen.alphaNumStr.suchThat(_.nonEmpty)).map(FocusedOutputResponse(_)),
-      Gen.listOf(
-        for
-          name   <- Gen.alphaNumStr.suchThat(_.nonEmpty)
-          w      <- Gen.choose(800, 3840)
-          h      <- Gen.choose(600, 2160)
-          lx     <- Gen.choose(0, 7680)
-          ly     <- Gen.choose(0, 4320)
-          ws     <- Gen.choose(1, 9)
-          focused <- Gen.oneOf(true, false)
-        yield OutputInfoResponse(name, w, h, lx, ly, ws, focused)
-      ).map(OutputsListed(_)),
-      Gen.listOf(
-        for
-          name     <- Gen.alphaNumStr.suchThat(_.nonEmpty)
-          focused  <- Gen.oneOf(true, false)
-          activeWs <- Gen.choose(1, 9)
-          occupied <- Gen.listOf(Gen.choose(1, 9)).map(_.distinct.sorted)
-          title    <- Gen.option(Gen.alphaNumStr.suchThat(_.nonEmpty))
-        yield OutputStatusInfo(name, focused, activeWs, occupied, title)
-      ).map(StatusResponse(_))
-    )
+  test("dispatch(AgentToggle) on an empty slot opens the overlay; get-status says absent") {
+    val s0 = stateWithOutput
+    assertEquals(agentOf(dispatch(GetStatus, s0)._3), Some(AgentView.Absent))
+    val (s1, e1, r1) = dispatch(AgentToggle, s0)
+    assertEquals(r1, Ok)
+    assert(s1.chat.open)
+    assertEquals(e1.toSeq, Seq(ShellEffect.ShowChat))
+    assertEquals(agentOf(dispatch(GetStatus, s1)._3), Some(AgentView.Absent))
+  }
 
-  given Arbitrary[IpcResponse] = Arbitrary(genIpcResponse)
+  test("dispatch(AgentToggle) while locked changes nothing and replies ok") {
+    val (s0, _) = stateWithAgent
+    val locked = s0.copy(locked = true)
+    val (s1, e1, r1) = dispatch(AgentToggle, locked)
+    assertEquals(r1, Ok)
+    assertEquals(s1.scratch, locked.scratch)
+    assert(e1.isEmpty)
+  }
 
-  property("IpcResponse round-trips through encode then parse") {
-    forAll { (resp: IpcResponse) =>
-      val json         = IpcCodec.encode(resp)
-      val roundTripped = IpcCodec.parseResponse(json)
-      roundTripped == Right(resp)
-    }
+  test("the agent window is not in list-windows") {
+    val (s0, _) = stateWithAgent
+    assertEquals(dispatch(ListWindows, s0)._3, WindowsListed(Nil))
   }

@@ -1,4 +1,4 @@
-//| mill-version: 1.1.2
+//| mill-version: 1.3.1
 //| mill-jvm-version: system
 //| mvnDeps: [ "com.lihaoyi::mill-contrib-buildinfo:$MILL_VERSION", "org.typelevel::scalac-options:0.1.8" ]
 
@@ -9,12 +9,26 @@ import mill.scalalib._
 import mill.scalanativelib._
 import mill.scalanativelib.api._
 
+val strictOptions = Seq("-Werror")
+
 trait CoreModule extends ScalaModule:
   def scalaVersion = build.deps.Platform.scala
-  override def sources = Task.Sources(moduleDir / os.up / "src")
+  // The IPC protocol: sources of the sibling build root ../swc-ipc
+  // (cross-build-root source sharing). moduleDir is
+  // core/<platform>, so three hops land beside this repository. The bitmap-text
+  // library ../pixfont the same way (its Native-only `src-native`
+  // joins `core.native` below; `core.jvm` must never see `scalanative.unsafe`).
+  override def sources = Task.Sources(
+    moduleDir / os.up / "src",
+    moduleDir / os.up / os.up / os.up / "swc-ipc" / "ipc" / "src",
+    moduleDir / os.up / os.up / os.up / "pixfont" / "font" / "src",
+    // The sidebar tree's cursor (`zipper.tree.Loc`), zero dependencies.
+    moduleDir / os.up / os.up / os.up / "zipper" / "zipper" / "src"
+  )
+  override def scalacOptions = super.scalacOptions() ++ strictOptions
   def mvnDeps = Seq(
-    build.deps.Deps.jsoniterCore,
-    build.deps.Deps.jsoniterMacros,
+    build.deps.Deps.jsoniterScalaCore,
+    build.deps.Deps.jsoniterScalaMacros,
     build.deps.Deps.kyoPrelude
   )
 
@@ -22,19 +36,38 @@ object core extends Module:
   object jvm extends CoreModule:
     object test extends ScalaTests:
       override def sources = Task.Sources(moduleDir / os.up / os.up / "test" / "src")
+      // `RasterSpec` replays pixfont's pixel-gate fixtures
+      // (`../pixfont/font/test/resources/fixtures`) through `Raster.ints`.
+      // moduleDir is core/jvm/test, so four hops land beside this repository.
+      override def forkEnv = Task {
+        super.forkEnv() ++ Map("SWC_PIXFONT_FIXTURES" ->
+          (moduleDir / os.up / os.up / os.up / os.up / "pixfont" / "font" / "test" / "resources" / "fixtures").toString,
+          // `ConfigOverridesSpec` reads the settings tree's keys from the Nix module.
+          "SWC_DESKTOP_CONFIG_NIX" -> (moduleDir / os.up / os.up / os.up / "nix" / "modules" / "desktop-config.nix").toString,
+          // `FormatSinkSpec` greps the rendered format's call sites across the repo's sources.
+          "SWC_REPO_ROOT" -> (moduleDir / os.up / os.up / os.up).toString)
+      }
       def mvnDeps = Seq(
         build.deps.Deps.munit,
-        build.deps.Deps.munitScalaCheck
+        build.deps.Deps.munitScalacheck
       )
       def testFramework = "munit.Framework"
 
   object native extends CoreModule with ScalaNativeModule:
     def scalaNativeVersion = build.deps.Platform.scalaNative
+    // Native-only platform dirs: swc's `RasterNative` (the `Ptr[Int]` sink) and
+    // pixfont's `BlitNative` it instantiates.
+    def nativeSrc = Task.Sources(
+      moduleDir / os.up / "src-native",
+      moduleDir / os.up / os.up / os.up / "pixfont" / "font" / "src-native"
+    )
+    override def sources = Task { super.sources() ++ nativeSrc() }
 
 object compositor extends ScalaNativeModule {
   def scalaVersion = build.deps.Platform.scala
   def scalaNativeVersion = build.deps.Platform.scalaNative
   override def moduleDeps = Seq(core.native)
+  override def scalacOptions = super.scalacOptions() ++ strictOptions
 
   def releaseMode = ReleaseMode.ReleaseFast
 
@@ -65,6 +98,110 @@ object swcmsg extends ScalaNativeModule {
   def scalaVersion = build.deps.Platform.scala
   def scalaNativeVersion = build.deps.Platform.scalaNative
   override def moduleDeps = Seq(core.native)
+  override def scalacOptions = super.scalacOptions() ++ strictOptions
 
   def releaseMode = ReleaseMode.ReleaseFast
+}
+
+/**
+ * strutlib — strut as a library: the `wayland-client` shim
+ * (`strut_helpers.c`, the generated protocol stubs), the `poll(2)` loop,
+ * pointer/key drains, config load/save, the draw-to-buffer raster, the
+ * `Surface` kinds and the `SwcControl` client. A Wayland *client*: it links
+ * `wayland-client`, never `wayland-server` or wlroots. The C files under
+ * its `resources/scala-native` are compiled into every downstream binary.
+ */
+object strutlib extends ScalaNativeModule {
+  def scalaVersion = build.deps.Platform.scala
+  def scalaNativeVersion = build.deps.Platform.scalaNative
+  override def moduleDeps = Seq(core.native)
+  override def scalacOptions = super.scalacOptions() ++ strictOptions
+
+  // No `main`: `strutlib.nativeLink` builds a static archive, proving the
+  // library (Scala + its C) links on its own; consumers link it as sources.
+  def nativeBuildTarget = BuildTarget.LibraryStatic
+
+  def nativeClang = Task { PathRef(os.Path(os.proc("which", "clang").call().out.trim())) }
+  def nativeClangPP = Task { PathRef(os.Path(os.proc("which", "clang++").call().out.trim())) }
+
+  // xkbcommon: the compositor's keymap, state and key repeat in the shim (strutlib.Input).
+  // wayland-cursor (part of libwayland): the toplevel's theme cursor on pointer enter.
+  def nativeLinkingOptions = Task {
+    os.proc("pkg-config", "--libs", "wayland-client", "wayland-cursor", "xkbcommon").call().out.trim().split("\\s+").toSeq
+  }
+
+  def nativeCompileOptions = Task {
+    // Generated client stubs (see resources/scala-native/protocols/README.md).
+    os.proc("pkg-config", "--cflags", "wayland-client", "wayland-cursor", "xkbcommon").call().out.trim().split("\\s+").toSeq ++
+      Seq(s"-I${moduleDir}/resources/scala-native/protocols")
+  }
+}
+
+/**
+ * agentui — the agentica window (agentica-window design §1): an
+ * xdg-toplevel `wayland-client` process, app id `agentica`, the second
+ * `strutlib` consumer. It adds no native code or library of its own: the
+ * shim, the protocol stubs and the link line are strutlib's. The layout and
+ * draw list are `core.chat.ChatWindow` (pure, JVM-tested).
+ */
+object agentui extends ScalaNativeModule {
+  def scalaVersion = build.deps.Platform.scala
+  def scalaNativeVersion = build.deps.Platform.scalaNative
+  override def moduleDeps = Seq(strutlib)
+  override def scalacOptions = super.scalacOptions() ++ strictOptions
+
+  def releaseMode = ReleaseMode.ReleaseFast
+
+  def nativeClang = Task { PathRef(os.Path(os.proc("which", "clang").call().out.trim())) }
+  def nativeClangPP = Task { PathRef(os.Path(os.proc("which", "clang++").call().out.trim())) }
+
+  def nativeLinkingOptions = Task { strutlib.nativeLinkingOptions() }
+  // strutlib's C (the shim, the protocol stubs) is compiled in this link too, with these options.
+  def nativeCompileOptions = Task { strutlib.nativeCompileOptions() }
+}
+
+/**
+ * strut — the layer-shell panel, a `strutlib` consumer. Runs against any
+ * wlroots compositor. Optional — nothing else depends on it.
+ *
+ * Placement lives in `core.panel.Panel` (pure, JVM-tested); this module is
+ * the imperative shell: widgets, readers, the WASM plugin host.
+ */
+object strut extends ScalaNativeModule {
+  def scalaVersion = build.deps.Platform.scala
+  def scalaNativeVersion = build.deps.Platform.scalaNative
+  override def moduleDeps = Seq(strutlib)
+  override def scalacOptions = super.scalacOptions() ++ strictOptions
+
+  // `java.security.MessageDigest` on Native (OpenSSL libcrypto).
+  // The jar carries a C file (`#include "openssl/x509.h"`) that is compiled
+  // into every binary with it on the classpath, so it sits on this leaf only,
+  // never on core.native (the compositor holds the input devices).
+  def mvnDeps = Seq(build.deps.Deps.scalaNativeCrypto)
+
+  def releaseMode = ReleaseMode.ReleaseFast
+
+  def nativeClang = Task { PathRef(os.Path(os.proc("which", "clang").call().out.trim())) }
+  def nativeClangPP = Task { PathRef(os.Path(os.proc("which", "clang++").call().out.trim())) }
+
+  private def libcrypto(flag: String): Seq[String] =
+    os.proc("pkg-config", flag, "libcrypto").call().out.trim().split("\\s+").toSeq.filter(_.nonEmpty)
+
+  // wasmtime has no .pc file: the devShell and nix/package.nix
+  // export the store paths of its `dev` (headers) and `lib` (.so) outputs.
+  private def wasmtimeOutput(env: Map[String, String], name: String): String =
+    env.getOrElse(name, sys.error(s"$name unset — run inside `nix develop`"))
+
+  def nativeLinkingOptions = Task {
+    val wasmtimeLib = s"${wasmtimeOutput(Task.env, "WASMTIME_LIB")}/lib"
+    strutlib.nativeLinkingOptions() ++
+      Seq(s"-L$wasmtimeLib", s"-Wl,-rpath,$wasmtimeLib", "-lwasmtime", "-lpthread") ++
+      libcrypto("--libs")
+  }
+
+  def nativeCompileOptions = Task {
+    // strutlib's C (the shim, the protocol stubs) is compiled in this link too, with these options.
+    strutlib.nativeCompileOptions() ++ Seq(s"-I${wasmtimeOutput(Task.env, "WASMTIME_DEV")}/include") ++
+      libcrypto("--cflags")
+  }
 }

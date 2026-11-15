@@ -8,8 +8,17 @@ opaque type WorkspaceId = Int
 
 object WorkspaceId:
   def apply(n: Int): WorkspaceId =
-    require(n >= 1 && n <= 9, s"WorkspaceId must be 1-9, got $n")
+    require(isValid(n), s"WorkspaceId must be 1-9, got $n")
     n
+
+  /** True when `n` names a workspace (1-9). */
+  def isValid(n: Int): Boolean = n >= 1 && n <= 9
+
+  /**
+   * Total constructor for a number from outside the core (IPC, config):
+   * `None` outside 1-9 instead of `apply`'s `require`.
+   */
+  def from(n: Int): Option[WorkspaceId] = Option.when(isValid(n))(n)
 
   def value(id: WorkspaceId): Int = id
 

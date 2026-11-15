@@ -21,7 +21,8 @@ class KeyboardHandlerSpec extends ScalaCheckSuite:
   private val kid2 = KeyboardId("kbd-2")
 
   // XKB keysym constants — mirroring the values used by KeyBindingMap.default.
-  private val XKB_Escape: KeySym = KeySym(0xff1b)
+  private val XKB_Q:      KeySym = KeySym(0x0051)
+  private val XKB_q:      KeySym = KeySym(0x0071)
   private val XKB_a:      KeySym = KeySym(0x0061)
 
   private def run[A](state: CompositorState)(pipeline: A < EventHandler.Effects)(using Frame) =
@@ -100,6 +101,53 @@ class KeyboardHandlerSpec extends ScalaCheckSuite:
     assertEquals(s3.activeKeyboard, Some(kid2))
   }
 
+  // ── Hot-unplug ─────────────────────────────────────────────────────
+
+  private def withKeyboards(ids: KeyboardId*): CompositorState =
+    ids.foldLeft(CompositorState.empty)((s, id) => run(s)(InputHandler.handle(InputEvent.KeyboardAdded(id)))._1)
+
+  test("KeyboardRemoved of the active keyboard emits SetActiveKeyboard for the one taking over") {
+    val (s, effects, _) = run(withKeyboards(kid, kid2))(InputHandler.handle(InputEvent.KeyboardRemoved(kid)))
+    assertEquals(s.keyboards, List(kid2))
+    assertEquals(effects.toSeq, Seq(ShellEffect.SetActiveKeyboard(kid2)))
+  }
+
+  test("KeyboardRemoved of the last keyboard leaves no active keyboard and emits nothing") {
+    val (s, effects, _) = run(withKeyboards(kid))(InputHandler.handle(InputEvent.KeyboardRemoved(kid)))
+    assertEquals((s.keyboards, s.activeKeyboard), (List.empty[KeyboardId], Option.empty[KeyboardId]))
+    assertEquals(effects.toSeq, Seq.empty)
+  }
+
+  test("KeyboardRemoved of an inactive keyboard keeps the active one and emits nothing") {
+    val (s, effects, _) = run(withKeyboards(kid, kid2))(InputHandler.handle(InputEvent.KeyboardRemoved(kid2)))
+    assertEquals((s.keyboards, s.activeKeyboard), (List(kid), Option(kid)))
+    assertEquals(effects.toSeq, Seq.empty)
+  }
+
+  test("KeyboardRemoved of an unknown keyboard leaves the state unchanged") {
+    val s0 = withKeyboards(kid, kid2)
+    val (s, effects, _) = run(s0)(InputHandler.handle(InputEvent.KeyboardRemoved(KeyboardId("gone"))))
+    assertEquals(s, s0)
+    assertEquals(effects.toSeq, Seq.empty)
+  }
+
+  property("removing every keyboard in any order ends with none, the active one always a member") {
+    import org.scalacheck.{Gen, Prop}
+    val ids = (1 to 4).map(i => KeyboardId(s"kbd-$i"))
+    Prop.forAll(Gen.pick(ids.size, ids)) { order =>
+      val states = order.scanLeft(withKeyboards(ids*))((s, id) =>
+        run(s)(InputHandler.handle(InputEvent.KeyboardRemoved(id)))._1)
+      states.forall(s => s.activeKeyboard.forall(s.keyboards.contains) && s.activeKeyboard.isDefined == s.keyboards.nonEmpty) &&
+        states.last.keyboards.isEmpty
+    }
+  }
+
+  test("seatCapabilities drops the keyboard bit when no keyboard remains") {
+    assertEquals(KeyboardHandler.seatCapabilities(hasKeyboard = true, virtualInput = false), 3)
+    assertEquals(KeyboardHandler.seatCapabilities(hasKeyboard = false, virtualInput = false), 1)
+    assertEquals(KeyboardHandler.seatCapabilities(hasKeyboard = false, virtualInput = true), 3)
+  }
+
   // ── KeyRelease ─────────────────────────────────────────────────────
 
   test("KeyRelease emits ForwardKeyToClient with pressed=false") {
@@ -119,10 +167,10 @@ class KeyboardHandlerSpec extends ScalaCheckSuite:
       InputHandler.handle(
         InputEvent.KeyPress(
           keyboardId = kid,
-          keysym     = XKB_Escape,
-          rawKeysym  = XKB_Escape,
-          modifiers  = Modifiers.Super,
-          keycode    = 9,
+          keysym     = XKB_Q,
+          rawKeysym  = XKB_q,
+          modifiers  = Modifiers.Super | Modifiers.Shift,
+          keycode    = 24,
           time       = 0L
         )
       )

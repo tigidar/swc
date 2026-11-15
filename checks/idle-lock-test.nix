@@ -23,7 +23,7 @@
 let
   idleSeconds = 6;
 
-  # Login-shell launcher, mirroring /p/cfg/nixos/modules/swc.nix's start-swc.
+  # Login-shell launcher, mirroring the start-swc script of a host's swc module.
   startSwc = pkgs.writeShellScript "start-swc" ''
     export XDG_RUNTIME_DIR=/run/user/$(id -u)
     export WLR_RENDERER=pixman
@@ -125,19 +125,19 @@ pkgs.testers.runNixOSTest {
     # ── 4. Continuous activity resets the idle timer ─────────────────
     login_on_tty1()
     machine.log("Logged back in; injecting input across > the idle timeout")
-    # Confirm the compositor actually RECEIVES the injected keys (rules out a
-    # wrong-VT focus problem) by counting onKeyboardKey log lines before/after.
-    count_keys = "awk '/onKeyboardKey/{c++} END{print c+0}' /run/user/1000/compositor.log"
-    keys_before = int(machine.succeed(count_keys))
+    # Delivery is proven by the property itself, not by key log lines: keys are
+    # never logged (checks/typed-text-canary-test.sh). The same compositor pid must
+    # still be running after ~13.5s (>> ${toString idleSeconds}s), which only
+    # holds when the injected keys reset lastActivityMs — i.e. reached it.
+    pid_before = machine.succeed("pgrep -x compositor").strip()
     # Inject a keystroke every 1.5s for ~13.5s (>> ${toString idleSeconds}s).
-    # Each key resets lastActivityMs, so the deadline never elapses.
     for _ in range(9):
       machine.send_key("shift")
       time.sleep(1.5)
-    keys_after = int(machine.succeed(count_keys))
-    machine.log(f"compositor key events: before={keys_before} after={keys_after}")
-    assert keys_after > keys_before, "compositor received no injected keys (wrong-VT focus?)"
-    machine.succeed("pgrep -x compositor")
+    status, pid_after = machine.execute("pgrep -x compositor")
+    machine.log(f"compositor pid: before={pid_before} after={pid_after.strip() or '-'}")
+    assert status == 0 and pid_after.strip() == pid_before, \
+      "compositor idled out under injected keys: it received none (wrong-VT focus?)"
     diag("during-activity (expect: compositor alive, received keys)")
     machine.log("Compositor still alive after sustained input — timer resets work")
 

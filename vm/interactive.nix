@@ -1,12 +1,15 @@
 { pkgs, compositorPackage, swcmsgPackage, ... }:
 
 # Interactive VM that boots directly into the compositor.
-# Keybindings:
-#   Super+Return    = open terminal
-#   Super+Q         = close focused window
-#   Super+Escape    = exit compositor
-#   Super+H/L       = decrease/increase master ratio
-#   Super+Shift+H/L = decrease/increase master count
+# Keybindings (Super+S shows the full list):
+#   Super+Return             = open terminal
+#   Super+Shift+C            = close focused window
+#   Super+Shift+Q            = exit compositor
+#   Super+J/K                = focus next/previous window
+#   Super+H / Super+Ctrl+L   = decrease/increase master width
+#   Super+Shift+H/L          = more/fewer master windows
+#   Super+Shift+Space        = next layout
+# Not in this VM: Super+B (no strut), Super+P (no grim), Super+L (no locker).
 # IPC:
 #   swcmsg list-windows
 #   swcmsg layout set-master-ratio 0.6
@@ -24,6 +27,10 @@ let
   nixos = pkgs.nixos ({ pkgs, lib, ... }: {
     system.stateVersion = "24.11";
     networking.hostName = "compositor-vm";
+
+    # The runner's own -m flag and its memfd memory backend both take this size;
+    # a second -m on the command line no longer matches the backend.
+    virtualisation.vmVariant.virtualisation.memorySize = 2048;
 
     # Enable graphics
     hardware.graphics.enable = true;
@@ -125,7 +132,6 @@ let
   # The VM runner script with QEMU flags for display
   vmScript = pkgs.writeShellScriptBin "run-compositor-vm" ''
     exec ${nixos.config.system.build.vm}/bin/run-compositor-vm-vm \
-      -m 2048 \
       -smp 2 \
       -vga none \
       -device virtio-gpu-pci \

@@ -1,0 +1,111 @@
+// strut:widget — the contract between the strut panel (host) and a widget
+// plugin (guest). SOURCE OF TRUTH: the strut-widget-example repository, wit/.
+// Design: the strut WASM plugin host design, §1–§2.
+//
+// Rules a compliant widget follows (README.md §Compliance):
+//   * it draws only `rect` and `text`, only in theme `slot`s — never pixels,
+//     never raw colours; the host owns fonts, palette and layout;
+//   * it exports exactly the `widget` interface; state lives in the guest;
+//   * it is built against the world of its capability tier and nothing wider.
+package strut:widget@0.2.0;
+
+interface types {
+  record size  { w: u32, h: u32 }
+  record point { x: s32, y: s32 }
+
+  /// Theme slots. The host maps each slot to a colour from its theme, so a
+  /// widget cannot imitate compositor chrome or clash with the palette.
+  enum slot { fg, dim, accent, warn, error, bg }
+
+  record rect-cmd { x: s32, y: s32, w: u32, h: u32, slot: slot }
+  record text-cmd { x: s32, y: s32, text: string, slot: slot }
+
+  variant draw { rect(rect-cmd), text(text-cmd) }
+
+  /// One rendered frame: the size the widget wants (≤ the `max` given to
+  /// `init`) and its draw commands in paint order. Bounds enforced by the
+  /// host: ≤ 256 draws per frame, ≤ 1024 bytes per text.
+  record frame { size: size, draws: list<draw> }
+
+  record button-ev { at: point, button: u32, pressed: bool }
+
+  variant input {
+    /// Monotonic milliseconds, sent every `poll-interval-ms` by the host.
+    tick(u64),
+    enter(point),
+    leave,
+    motion(point),
+    button(button-ev),
+  }
+}
+
+interface widget {
+  use types.{frame, input, size};
+
+  /// Called once after instantiation with the slot's maximum size.
+  /// `err(msg)` marks the widget failed; `msg` is logged.
+  init: func(max: size) -> result<_, string>;
+
+  /// How often the host sends `tick`, in milliseconds; 0 = never.
+  poll-interval-ms: func() -> u32;
+
+  /// Returns true when the widget wants a `render` after this event.
+  handle: func(ev: input) -> bool;
+
+  /// Produce the current frame. Pure in intent: no I/O beyond the tier's
+  /// imports, bounded work (the host enforces a per-call deadline).
+  render: func() -> frame;
+}
+
+interface host {
+  /// One stderr line; the host prefixes it with the plugin name.
+  log: func(msg: string);
+}
+
+/// `0.2.0`: the `/proc` root files a readonly widget may read.
+/// `/proc` itself is never preopened (it exposes every same-uid process's
+/// `environ`); this closed enum names exactly the files that carry no
+/// per-process data, and nothing else is representable — no path, no
+/// directory listing. The text is the file's own, untrusted input to the
+/// widget's parser; at most 64 KiB.
+interface procfs {
+  enum file { stat, meminfo, loadavg, uptime, swaps, diskstats, mountinfo }
+
+  /// `err("not allowed")` when the host's policy withholds `f`;
+  /// `err("unreadable")` when the read fails. `mountinfo` is the host's own
+  /// `/proc/self/mountinfo`.
+  read: func(f: file) -> result<string, string>;
+}
+
+/// Tier `pure`: no capability but a log line. Everything else is
+/// unrepresentable — the guest has no name for it.
+world widget-pure {
+  import host;
+  export widget;
+}
+
+/// Tier `readonly`: clocks, read-only files the host config preopens
+/// (never $XDG_RUNTIME_DIR) and the `procfs` files the policy allows.
+world widget-readonly {
+  include widget-pure;
+  import procfs;
+  import wasi:clocks/monotonic-clock@0.2.0;
+  import wasi:clocks/wall-clock@0.2.0;
+  import wasi:io/error@0.2.0;
+  import wasi:io/poll@0.2.0;
+  import wasi:io/streams@0.2.0;
+  import wasi:filesystem/types@0.2.0;
+  import wasi:filesystem/preopens@0.2.0;
+}
+
+/// Tier `net`: readonly plus sockets and outgoing HTTP, granted by config.
+world widget-net {
+  include widget-readonly;
+  import wasi:sockets/network@0.2.0;
+  import wasi:sockets/instance-network@0.2.0;
+  import wasi:sockets/ip-name-lookup@0.2.0;
+  import wasi:sockets/tcp@0.2.0;
+  import wasi:sockets/tcp-create-socket@0.2.0;
+  import wasi:http/types@0.2.0;
+  import wasi:http/outgoing-handler@0.2.0;
+}

@@ -8,8 +8,8 @@ import core.input.*
  *
  * Owns the keyboard domain that [[InputHandler.handle]] dispatches to:
  * keyboard-device lifecycle (`added` / `removed`, tracking the active
- * keyboard) and key routing (`keyPress` runs bound keysym → action through
- * [[KeyActionHandler]], swallowing keys while the launcher is open and
+ * keyboard) and key routing (`keyPress` switches VTs on `XF86Switch_VT_n` first, then runs bound keysym → action through
+ * [[KeyActionHandler]], swallowing keys while the launcher or chat is open and
  * otherwise forwarding unbound keys to the focused client; `keyRelease`
  * forwards). The pointer domain lives next door in [[PointerHandler]].
  */
@@ -37,7 +37,17 @@ object KeyboardHandler:
         case Some(aid) if aid == id => newKeyboards.headOption
         case other                  => other
       _ <- Var.set(s.copy(keyboards = newKeyboards, activeKeyboard = newActive))
+      // The seat follows the keyboard that took over from the unplugged one.
+      _ <- newActive match
+        case Some(next) if !s.activeKeyboard.contains(next) => Emit.value(ShellEffect.SetActiveKeyboard(next))
+        case _                                              => ((): Unit < Emit[ShellEffect])
     yield ()
+
+  /** `wl_seat` capability bits: pointer (1) always; keyboard (2) while one
+    * exists, or up front under SWC_VIRTUAL_INPUT=1, so unplugging
+    * the last physical keyboard drops the bit. */
+  def seatCapabilities(hasKeyboard: Boolean, virtualInput: Boolean): Int =
+    1 | (if hasKeyboard || virtualInput then 2 else 0)
 
   // ── Key events ──────────────────────────────────────────────────────
 
@@ -45,13 +55,19 @@ object KeyboardHandler:
     for
       _ <- markActive(e.keyboardId)
       s <- Var.get[CompositorState]
-      _ <- s.launcherText match
-        case Some(_) =>
-          // Launcher is open — the shell routes keys into LauncherHandler
-          // imperatively (keysym → LauncherInput conversion needs XKB/FFI).
+      overlayOpen = s.launcherText.isDefined || s.chat.open
+      _ <- (VtSwitch.action(e.keysym), overlayOpen) match
+        case (Some(vt), _) =>
+          // A VT switch wins over the launcher and never reaches
+          // the client; xkb already folded Ctrl+Alt into the keysym.
+          KeyActionHandler.perform(vt).unit
+        case (None, true) =>
+          // Launcher or chat is open — the shell routes keys into
+          // LauncherHandler / ChatHandler through InputHandler.handleKey
+          // (keysym → LauncherInput conversion needs XKB/FFI).
           // Do not emit ForwardKeyToClient so the key is swallowed here.
           ((): Unit < Effects)
-        case None =>
+        case (None, false) =>
           for
             h1 <- KeyActionHandler.handleKey(KeyEvent(e.keysym, e.modifiers, Pressed))
             h2 <- if h1 then (true: Boolean < Effects)

@@ -99,6 +99,80 @@ class IdleSpec extends ScalaCheckSuite:
     }
   }
 
+  // ── timeoutMs (saturating seconds → ms clamp) ────────────────────────
+
+  test("timeoutMs(0) disables") {
+    assertEquals(IdleHandler.timeoutMs(0L), 0L)
+  }
+
+  test("timeoutMs(-1) clamps to disabled") {
+    assertEquals(IdleHandler.timeoutMs(-1L), 0L)
+  }
+
+  test("timeoutMs(Long.MinValue) clamps to disabled, no overflow") {
+    assertEquals(IdleHandler.timeoutMs(Long.MinValue), 0L)
+  }
+
+  test("timeoutMs(2147484) saturates at MaxTimeoutSeconds * 1000") {
+    assertEquals(IdleHandler.timeoutMs(2147484L), IdleHandler.MaxTimeoutSeconds * 1000L)
+  }
+
+  test("timeoutMs(Long.MaxValue) saturates at MaxTimeoutSeconds * 1000, no overflow") {
+    assertEquals(IdleHandler.timeoutMs(Long.MaxValue), IdleHandler.MaxTimeoutSeconds * 1000L)
+  }
+
+  property("timeoutMs is always in [0, Int.MaxValue]") {
+    forAll(Gen.choose(Long.MinValue, Long.MaxValue)) { seconds =>
+      val ms = IdleHandler.timeoutMs(seconds)
+      ms >= 0L && ms <= Int.MaxValue.toLong
+    }
+  }
+
+  property("timeoutMs is monotone in seconds") {
+    forAll(Gen.choose(Long.MinValue, Long.MaxValue), Gen.choose(Long.MinValue, Long.MaxValue)) { (a, b) =>
+      val (lo, hi) = if a <= b then (a, b) else (b, a)
+      IdleHandler.timeoutMs(lo) <= IdleHandler.timeoutMs(hi)
+    }
+  }
+
+  property("timeoutMs is 0 iff seconds <= 0") {
+    forAll(Gen.choose(Long.MinValue, Long.MaxValue)) { seconds =>
+      (IdleHandler.timeoutMs(seconds) == 0L) == (seconds <= 0L)
+    }
+  }
+
+  // ── parseSeconds (env-seed parse) ────────────────────────────────────
+
+  test("parseSeconds parses a plain integer") {
+    assertEquals(IdleHandler.parseSeconds("5"), Some(5L))
+  }
+
+  test("parseSeconds trims whitespace") {
+    assertEquals(IdleHandler.parseSeconds(" 5 "), Some(5L))
+  }
+
+  test("parseSeconds parses a negative integer") {
+    assertEquals(IdleHandler.parseSeconds("-3"), Some(-3L))
+  }
+
+  test("parseSeconds is None for an empty string") {
+    assertEquals(IdleHandler.parseSeconds(""), None)
+  }
+
+  test("parseSeconds is None for non-numeric text") {
+    assertEquals(IdleHandler.parseSeconds("abc"), None)
+  }
+
+  test("parseSeconds is None for a literal outside the Long range") {
+    assertEquals(IdleHandler.parseSeconds("99999999999999999999"), None)
+  }
+
+  test("parseSeconds pins Long.MaxValue through to timeoutMs's saturation") {
+    val secs = IdleHandler.parseSeconds(Long.MaxValue.toString)
+    assertEquals(secs, Some(Long.MaxValue))
+    assertEquals(secs.map(IdleHandler.timeoutMs), Some(IdleHandler.MaxTimeoutSeconds * 1000L))
+  }
+
   // ── activity recording via InputHandler.handle ──────────────────────
 
   test("KeyPress records its timestamp as lastActivityMs") {

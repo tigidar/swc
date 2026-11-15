@@ -98,18 +98,28 @@ class InputSpec extends ScalaCheckSuite:
     assertEquals(KeyBindingMap.default.dispatch(event), SpawnTerminal: Action)
   }
 
-  test("KeyBindingMap.dispatch: Super+Q => CloseFocused") {
-    val event = KeyEvent(KeySym(0x0071), Modifiers.Super, Pressed)
+  test("KeyBindingMap.dispatch: Super+Shift+c => CloseFocused") {
+    val event = KeyEvent(KeySym(0x0063), Modifiers.Super | Modifiers.Shift, Pressed)
     assertEquals(KeyBindingMap.default.dispatch(event), CloseFocused: Action)
   }
 
-  test("KeyBindingMap.dispatch: Super+Escape => ExitCompositor") {
-    val event = KeyEvent(KeySym(0xff1b), Modifiers.Super, Pressed)
+  test("KeyBindingMap.dispatch: Super+Shift+q => ExitCompositor") {
+    val event = KeyEvent(KeySym(0x0071), Modifiers.Super | Modifiers.Shift, Pressed)
     assertEquals(KeyBindingMap.default.dispatch(event), ExitCompositor: Action)
   }
 
-  test("KeyBindingMap.dispatch: Super+P (unbound) => Passthrough") {
-    val event = KeyEvent(KeySym(0x0070), Modifiers.Super, Pressed)
+  test("KeyBindingMap.dispatch: Super+Q (unbound) => Passthrough") {
+    val event = KeyEvent(KeySym(0x0071), Modifiers.Super, Pressed)
+    assertEquals(KeyBindingMap.default.dispatch(event), Passthrough: Action)
+  }
+
+  test("KeyBindingMap.dispatch: Super+Escape => OpenLauncher") {
+    val event = KeyEvent(KeySym(0xff1b), Modifiers.Super, Pressed)
+    assertEquals(KeyBindingMap.default.dispatch(event), OpenLauncher: Action)
+  }
+
+  test("KeyBindingMap.dispatch: Super+Z (unbound) => Passthrough") {
+    val event = KeyEvent(KeySym(0x007a), Modifiers.Super, Pressed)
     assertEquals(KeyBindingMap.default.dispatch(event), Passthrough: Action)
   }
 
@@ -136,10 +146,10 @@ class InputSpec extends ScalaCheckSuite:
   test("KeyBindingMap.default contains core bindings") {
     val m = KeyBindingMap.default
     assertEquals(m.dispatch(KeyEvent(KeySym(0xff0d), Modifiers.Super, Pressed)), SpawnTerminal: Action)
-    assertEquals(m.dispatch(KeyEvent(KeySym(0x0071), Modifiers.Super, Pressed)), CloseFocused: Action)
-    assertEquals(m.dispatch(KeyEvent(KeySym(0xff1b), Modifiers.Super, Pressed)), ExitCompositor: Action)
-    // Unbound key
-    assertEquals(m.dispatch(KeyEvent(KeySym(0x0061), Modifiers.Super, Pressed)), Passthrough: Action)
+    assertEquals(m.dispatch(KeyEvent(KeySym(0x0063), Modifiers.Super | Modifiers.Shift, Pressed)), CloseFocused: Action)
+    assertEquals(m.dispatch(KeyEvent(KeySym(0x0071), Modifiers.Super | Modifiers.Shift, Pressed)), ExitCompositor: Action)
+    // Unbound key (plain Super+Q; Super+A is the agent chat)
+    assertEquals(m.dispatch(KeyEvent(KeySym(0x0071), Modifiers.Super, Pressed)), Passthrough: Action)
   }
 
   test("KeyBindingMap.default contains output focus bindings (Super+F1..F5)") {
@@ -158,6 +168,18 @@ class InputSpec extends ScalaCheckSuite:
     val m = KeyBindingMap.default
     assertEquals(m.dispatch(KeyEvent(KeySym(0x0031), Modifiers.Super | Modifiers.Shift, Pressed)), MoveToWorkspace(1): Action)
     assertEquals(m.dispatch(KeyEvent(KeySym(0x0039), Modifiers.Super | Modifiers.Shift, Pressed)), MoveToWorkspace(9): Action)
+  }
+
+  test("KeyBindingMap.default contains relative workspace bindings (Super+Left/Right)") {
+    val m = KeyBindingMap.default
+    assertEquals(m.dispatch(KeyEvent(KeySym(0xff51), Modifiers.Super, Pressed)), PrevWorkspace: Action)
+    assertEquals(m.dispatch(KeyEvent(KeySym(0xff53), Modifiers.Super, Pressed)), NextWorkspace: Action)
+  }
+
+  test("KeyBindingMap.default: Ctrl+Super+Up/Down stay gamma, not workspace") {
+    val m = KeyBindingMap.default
+    assertEquals(m.dispatch(KeyEvent(KeySym(0xff52), Modifiers.Super | Modifiers.Ctrl, Pressed)), GammaUp: Action)
+    assertEquals(m.dispatch(KeyEvent(KeySym(0xff54), Modifiers.Super | Modifiers.Ctrl, Pressed)), GammaDown: Action)
   }
 
   // ── Brightness keybindings ─────────────────────────────────────────
@@ -208,9 +230,9 @@ class InputSpec extends ScalaCheckSuite:
     assertEquals(KeyBindingMap.default.dispatch(event), MoveToWorkspace(1): Action)
   }
 
-  // ── CycleFocus ─────────────────────────────────────────────────────
+  // ── FocusNext ──────────────────────────────────────────────────────
 
-  test("KeyBindingMap.dispatch: Super+J => CycleFocus") {
+  test("KeyBindingMap.dispatch: Super+J => FocusNext") {
     val event = KeyEvent(KeySym(0x006a), Modifiers.Super, Pressed)
-    assertEquals(KeyBindingMap.default.dispatch(event), CycleFocus: Action)
+    assertEquals(KeyBindingMap.default.dispatch(event), FocusNext: Action)
   }

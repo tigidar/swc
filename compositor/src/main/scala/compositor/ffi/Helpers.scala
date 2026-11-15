@@ -25,12 +25,23 @@ type WlrDragIcon = CStruct0
 type WlrPointerConstraintsV1 = CStruct0
 type WlrPointerConstraintV1 = CStruct0
 type WlrRelativePointerManagerV1 = CStruct0
+type WlrVirtualKeyboardManagerV1 = CStruct0
+type WlrVirtualPointerManagerV1 = CStruct0
 type WlrPointerGesturesV1 = CStruct0
 type WlrBuffer = CStruct0
 type WlrSceneBuffer = CStruct0
+type WlrSessionLockManagerV1 = CStruct0
+type WlrSessionLockV1 = CStruct0
+type WlrSessionLockSurfaceV1 = CStruct0
+type WlrXdgActivationV1 = CStruct0
+type WlrXdgDecorationManagerV1 = CStruct0
+type WlrXdgToplevelDecorationV1 = CStruct0
 
 @extern
 object Helpers:
+
+  // ── Logging ───────────────────────────────────────────────────────
+  def helper_log_init(level: CInt): Unit = extern
 
   // ── Listener helpers ──────────────────────────────────────────────
   def helper_create_listener(notify: CFuncPtr2[Ptr[Byte], Ptr[Byte], Unit]): Ptr[Byte] = extern
@@ -51,6 +62,26 @@ object Helpers:
   def helper_output_get_name(output: Ptr[WlrOutput]): CString = extern
   def helper_output_get_width(output: Ptr[WlrOutput]): CInt = extern
   def helper_output_get_height(output: Ptr[WlrOutput]): CInt = extern
+  def helper_output_get_enabled(output: Ptr[WlrOutput]): CInt = extern
+  /** 1 for a DRM connector, 0 for headless/nested backends. */
+  def helper_output_is_drm(output: Ptr[WlrOutput]): CInt = extern
+  /** Up to `max` modes as (width, height, refresh mHz) triples; returns the count. */
+  def helper_output_modes(output: Ptr[WlrOutput], out: Ptr[CInt], max: CInt): CInt = extern
+  /** The mode at `index` in the output's mode list, or null. */
+  def helper_output_mode_at(output: Ptr[WlrOutput], index: CInt): Ptr[WlrOutputMode] = extern
+  /** size in layout coordinates (transform and scale applied); `output.width/height` are the raw mode. */
+  @name("wlr_output_effective_resolution")
+  def helper_output_effective_resolution(output: Ptr[WlrOutput], width: Ptr[CInt], height: Ptr[CInt]): Unit = extern
+  /** out = [enabled, width, height, refresh mHz]; returns 1 if the state sets a mode. */
+  def helper_output_state_info(output: Ptr[WlrOutput], state: Ptr[WlrOutputState], out: Ptr[CInt]): CInt = extern
+  /** out = [width, height, refresh mHz] of the current mode; 0 = no current mode (headless). */
+  def helper_output_current_mode(output: Ptr[WlrOutput], out: Ptr[CInt]): CInt = extern
+  /** out = [width, height, refresh mHz] of `mode`. */
+  def helper_output_mode_info(mode: Ptr[WlrOutputMode], out: Ptr[CInt]): Unit = extern
+  /** The output's current `enum wl_output_transform`. */
+  def helper_output_get_transform(output: Ptr[WlrOutput]): CInt = extern
+  /** `wlr_output.scale`, what a reload compares `OutputConfig.scale` with. */
+  def helper_output_get_scale(output: Ptr[WlrOutput]): CFloat = extern
 
   // ── Output init render ─────────────────────────────────────────────
   @name("wlr_output_init_render")
@@ -63,6 +94,12 @@ object Helpers:
   def helper_output_state_set_enabled(state: Ptr[WlrOutputState], enabled: CInt): Unit = extern
   @name("wlr_output_state_set_mode")
   def helper_output_state_set_mode(state: Ptr[WlrOutputState], mode: Ptr[WlrOutputMode]): Unit = extern
+  /** `enum wl_output_transform` (`OutputConfig.Transform.wlOutputTransform`). */
+  @name("wlr_output_state_set_transform")
+  def helper_output_state_set_transform(state: Ptr[WlrOutputState], transform: CInt): Unit = extern
+  /** `OutputConfig.scale`; `effectiveSize` (`wlr_output_effective_resolution`) divides by it. */
+  @name("wlr_output_state_set_scale")
+  def helper_output_state_set_scale(state: Ptr[WlrOutputState], scale: CFloat): Unit = extern
   @name("wlr_output_preferred_mode")
   def helper_output_get_preferred_mode(output: Ptr[WlrOutput]): Ptr[WlrOutputMode] = extern
   @name("wlr_output_commit_state")
@@ -83,6 +120,19 @@ object Helpers:
   // parent under it; graft a new popup into the scene graph (tinywl pattern).
   def helper_xdg_surface_set_data(surface: Ptr[WlrXdgSurface], data: Ptr[WlrSceneTree]): Unit = extern
   def helper_scene_xdg_popup_create(popup: Ptr[WlrXdgPopup]): Ptr[WlrSceneTree] = extern
+  // A popup that is never sent a configure never maps — see onNewPopup.
+  def helper_xdg_popup_get_surface_commit(popup: Ptr[WlrXdgPopup]): Ptr[Byte] = extern
+  def helper_xdg_popup_get_surface_map(popup: Ptr[WlrXdgPopup]): Ptr[Byte] = extern
+  def helper_xdg_popup_is_initial_commit(popup: Ptr[WlrXdgPopup]): CInt = extern
+  def helper_xdg_popup_schedule_configure(popup: Ptr[WlrXdgPopup]): UInt = extern
+  def helper_xdg_popup_get_reposition(popup: Ptr[WlrXdgPopup]): Ptr[Byte] = extern
+  // Popup-scoped listeners come off here, not on surface destroy — see the C side.
+  def helper_xdg_popup_get_destroy(popup: Ptr[WlrXdgPopup]): Ptr[Byte] = extern
+  // Keeping a menu on-screen is the compositor's job — the client
+  // positions in parent-surface coordinates and cannot see the output.
+  def helper_xdg_popup_get_root_toplevel(popup: Ptr[WlrXdgPopup]): Ptr[WlrXdgToplevel] = extern
+  def helper_xdg_toplevel_scene_coords(toplevel: Ptr[WlrXdgToplevel], lx: Ptr[CInt], ly: Ptr[CInt]): CInt = extern
+  def helper_xdg_popup_unconstrain(popup: Ptr[WlrXdgPopup], x: CInt, y: CInt, width: CInt, height: CInt): Unit = extern
 
   // ── XDG Toplevel ──────────────────────────────────────────────────
   def helper_xdg_toplevel_get_surface_commit(toplevel: Ptr[WlrXdgToplevel]): Ptr[Byte] = extern
@@ -94,9 +144,16 @@ object Helpers:
   def helper_xdg_toplevel_get_request_resize(toplevel: Ptr[WlrXdgToplevel]): Ptr[Byte] = extern
   def helper_xdg_toplevel_get_request_maximize(toplevel: Ptr[WlrXdgToplevel]): Ptr[Byte] = extern
   def helper_xdg_toplevel_get_request_fullscreen(toplevel: Ptr[WlrXdgToplevel]): Ptr[Byte] = extern
+  def helper_xdg_toplevel_get_request_minimize(toplevel: Ptr[WlrXdgToplevel]): Ptr[Byte] = extern
+  def helper_xdg_toplevel_get_set_title(toplevel: Ptr[WlrXdgToplevel]): Ptr[Byte] = extern
+  def helper_xdg_toplevel_get_set_app_id(toplevel: Ptr[WlrXdgToplevel]): Ptr[Byte] = extern
+  def helper_xdg_toplevel_get_requested_maximized(toplevel: Ptr[WlrXdgToplevel]): CInt = extern
+  def helper_xdg_toplevel_set_maximized(toplevel: Ptr[WlrXdgToplevel], maximized: CInt): UInt = extern
   def helper_xdg_toplevel_get_title(toplevel: Ptr[WlrXdgToplevel]): CString = extern
   def helper_xdg_toplevel_get_app_id(toplevel: Ptr[WlrXdgToplevel]): CString = extern
   def helper_xdg_toplevel_get_surface(toplevel: Ptr[WlrXdgToplevel]): Ptr[WlrSurface] = extern
+  /** `wl_client_get_credentials` of the surface's client; 0 = unknown. */
+  def helper_client_pid(surface: Ptr[WlrSurface]): CInt = extern
   def helper_xdg_toplevel_get_xdg_surface(toplevel: Ptr[WlrXdgToplevel]): Ptr[WlrXdgSurface] = extern
   @name("wlr_scene_xdg_surface_create")
   def helper_xdg_surface_create_scene_tree(parent: Ptr[WlrSceneTree], surface: Ptr[WlrXdgSurface]): Ptr[WlrSceneTree] = extern
@@ -128,8 +185,12 @@ object Helpers:
   def helper_scene_node_get_surface(node: Ptr[WlrSceneNode]): Ptr[WlrSurface] = extern
   def helper_scene_node_get_toplevel_data(node: Ptr[WlrSceneNode]): Ptr[Byte] = extern
   def helper_scene_tree_set_data(tree: Ptr[WlrSceneTree], data: Ptr[Byte]): Unit = extern
+  /** The tree is drawn but `helper_scene_node_at` looks through it (the focus border). */
+  def helper_scene_tree_set_input_transparent(tree: Ptr[WlrSceneTree]): Unit = extern
   @name("wlr_scene_output_create")
   def helper_scene_output_create(scene: Ptr[WlrScene], output: Ptr[WlrOutput]): Ptr[WlrSceneOutput] = extern
+  @name("wlr_scene_output_set_position")
+  def helper_scene_output_set_position(sceneOutput: Ptr[WlrSceneOutput], lx: CInt, ly: CInt): Unit = extern
 
   // ── Input device ──────────────────────────────────────────────────
   def helper_input_device_get_type(dev: Ptr[WlrInputDevice]): CInt = extern
@@ -138,14 +199,32 @@ object Helpers:
   @name("wlr_pointer_from_input_device")
   def helper_pointer_from_input_device(dev: Ptr[WlrInputDevice]): Ptr[WlrPointer] = extern
 
-  // ── Touchpad / libinput configuration ─────────────────────────
-  def helper_configure_touchpad(dev: Ptr[WlrInputDevice]): Unit = extern
+  def helper_input_device_get_destroy(dev: Ptr[WlrInputDevice]): Ptr[Byte] = extern
+
+  // ── Virtual input (SWC_VIRTUAL_INPUT=1 only) ──────────────────
+  @name("wlr_virtual_keyboard_manager_v1_create")
+  def helper_virtual_keyboard_manager_create(display: Ptr[WlDisplay]): Ptr[WlrVirtualKeyboardManagerV1] = extern
+  def helper_virtual_keyboard_manager_get_new(mgr: Ptr[WlrVirtualKeyboardManagerV1]): Ptr[Byte] = extern
+  def helper_virtual_keyboard_get_device(vk: Ptr[Byte]): Ptr[WlrInputDevice] = extern
+  @name("wlr_virtual_pointer_manager_v1_create")
+  def helper_virtual_pointer_manager_create(display: Ptr[WlDisplay]): Ptr[WlrVirtualPointerManagerV1] = extern
+  def helper_virtual_pointer_manager_get_new(mgr: Ptr[WlrVirtualPointerManagerV1]): Ptr[Byte] = extern
+  def helper_virtual_pointer_event_get_device(event: Ptr[Byte]): Ptr[WlrInputDevice] = extern
+
+  // ── Pointer / libinput configuration ──────────────────────────
+  def helper_configure_pointer(
+    dev: Ptr[WlrInputDevice], naturalScroll: CInt,
+    accelProfile: CInt, accelSpeedSet: CInt, accelSpeed: CDouble,
+    leftHanded: CInt, tapping: CInt, dwt: CInt): CInt = extern
   def helper_input_device_is_touchpad(dev: Ptr[WlrInputDevice]): CInt = extern
+  def helper_input_device_get_name(dev: Ptr[WlrInputDevice]): CString = extern
 
   // ── Keyboard ──────────────────────────────────────────────────────
   def helper_keyboard_get_key(kb: Ptr[WlrKeyboard]): Ptr[Byte] = extern
   def helper_keyboard_get_modifiers(kb: Ptr[WlrKeyboard]): Ptr[Byte] = extern
   def helper_keyboard_set_keymap(kb: Ptr[WlrKeyboard]): Unit = extern
+  /** 1 = set, 0 = libxkbcommon rejected the names (the keymap stays). */
+  def helper_keyboard_set_keymap_names(kb: Ptr[WlrKeyboard], layout: CString, variant: CString, options: CString): CInt = extern
   @name("wlr_keyboard_set_repeat_info")
   def helper_keyboard_set_repeat_info(kb: Ptr[WlrKeyboard], rate: CInt, delay: CInt): Unit = extern
   def helper_key_event_get_keycode(event: Ptr[Byte]): UInt = extern
@@ -214,7 +293,9 @@ object Helpers:
   @name("wlr_xcursor_manager_create")
   def helper_xcursor_manager_create(theme: CString, size: CInt): Ptr[WlrXcursorManager] = extern
   @name("wlr_xcursor_manager_load")
-  def helper_xcursor_manager_load(mgr: Ptr[WlrXcursorManager], scale: CFloat): Unit = extern
+  def helper_xcursor_manager_load(mgr: Ptr[WlrXcursorManager], scale: CFloat): CBool = extern
+  @name("wlr_xcursor_manager_destroy")
+  def helper_xcursor_manager_destroy(mgr: Ptr[WlrXcursorManager]): Unit = extern
   def helper_xcursor_manager_set_cursor_image(mgr: Ptr[WlrXcursorManager], name: CString, cursor: Ptr[WlrCursor]): Unit = extern // reorders args
 
   // ── Pointer events ────────────────────────────────────────────────
@@ -242,7 +323,17 @@ object Helpers:
 
   // ── Output layout ─────────────────────────────────────────────────
   @name("wlr_output_layout_add_auto")
-  def helper_output_layout_add_auto(layout: Ptr[WlrOutputLayout], output: Ptr[WlrOutput]): Ptr[Byte] = extern
+  def helper_output_layout_add_auto(layout: Ptr[WlrOutputLayout], output: Ptr[WlrOutput]): Ptr[WlrOutputLayoutOutput] = extern
+  // Fixed placement from `outputs.<connector>.position`.
+  @name("wlr_output_layout_add")
+  def helper_output_layout_add(layout: Ptr[WlrOutputLayout], output: Ptr[WlrOutput],
+      lx: CInt, ly: CInt): Ptr[WlrOutputLayoutOutput] = extern
+  // Without this binding the scene output stays at layout (0,0) and shows the
+  // first output's region. wlroots drops the binding itself when
+  // either the layout output or the scene output is destroyed.
+  @name("wlr_scene_output_layout_add_output")
+  def helper_scene_output_layout_add_output(sol: Ptr[WlrSceneOutputLayout], lo: Ptr[WlrOutputLayoutOutput],
+      so: Ptr[WlrSceneOutput]): Unit = extern
   def helper_output_layout_get_x(layout: Ptr[WlrOutputLayout], output: Ptr[WlrOutput]): CInt = extern // accesses layout result
   def helper_output_layout_get_y(layout: Ptr[WlrOutputLayout], output: Ptr[WlrOutput]): CInt = extern
   @name("wlr_output_layout_output_at")
@@ -252,6 +343,7 @@ object Helpers:
   def helper_scene_rect_create(parent: Ptr[WlrSceneTree], w: CInt, h: CInt, r: CFloat, g: CFloat, b: CFloat, a: CFloat): Ptr[Byte] = extern // packs color array
   @name("wlr_scene_rect_set_size")
   def helper_scene_rect_set_size(rect: Ptr[Byte], w: CInt, h: CInt): Unit = extern
+  def helper_scene_rect_set_color(rect: Ptr[Byte], r: CFloat, g: CFloat, b: CFloat, a: CFloat): Unit = extern // packs color array
 
   // ── XKB keysym ────────────────────────────────────────────────────
   def helper_keyboard_get_keysyms(kb: Ptr[WlrKeyboard], keycode: UInt, syms: Ptr[Ptr[UInt]]): CInt = extern
@@ -259,6 +351,10 @@ object Helpers:
   // ── Layer shell ──────────────────────────────────────────────────
   def helper_layer_shell_create(display: Ptr[WlDisplay]): Ptr[WlrLayerShellV1] = extern
   def helper_layer_shell_get_new_surface(shell: Ptr[WlrLayerShellV1]): Ptr[Byte] = extern
+
+  // ── Security context ────────────────────────────────────────────
+  /** wp_security_context_manager_v1 plus the global filter hiding privileged globals from sandboxed clients; 0 on success. */
+  def helper_security_context_init(display: Ptr[WlDisplay]): CInt = extern
   def helper_layer_surface_get_namespace(ls: Ptr[WlrLayerSurfaceV1]): CString = extern
   def helper_layer_surface_get_layer(ls: Ptr[WlrLayerSurfaceV1]): UInt = extern
   def helper_layer_surface_get_pending_layer(ls: Ptr[WlrLayerSurfaceV1]): UInt = extern
@@ -275,7 +371,9 @@ object Helpers:
   // ── Damage tracking ───────────────────────────────────────────────
   @name("wlr_scene_output_build_state")
   def helper_scene_output_build_state(sceneOutput: Ptr[WlrSceneOutput], state: Ptr[WlrOutputState], options: Ptr[Byte]): Boolean = extern
-  def helper_output_state_extract_damage(state: Ptr[WlrOutputState], buf: Ptr[CInt], maxRects: CInt): CInt = extern
+  // false when no new frame is needed and the commit can be skipped.
+  @name("wlr_scene_output_needs_frame")
+  def helper_scene_output_needs_frame(sceneOutput: Ptr[WlrSceneOutput]): Boolean = extern
 
   // ── Scene layer surface ──────────────────────────────────────────
   @name("wlr_scene_tree_create")
@@ -372,8 +470,10 @@ object Helpers:
 
   // ── Launcher widget ─────────────────────────────────────────────
   def helper_launcher_buffer_create(width: CInt, height: CInt): Ptr[WlrBuffer] = extern
+  /** The buffer's ARGB8888 pixels, tightly packed (pitch = width): `core.widget.RasterNative`'s sink. */
   def helper_launcher_buffer_get_data(buf: Ptr[WlrBuffer]): Ptr[Byte] = extern
-  def helper_launcher_render(buf: Ptr[WlrBuffer], text: CString, textLen: CInt, w: CInt, h: CInt): Unit = extern
+  def helper_launcher_buffer_width(buf: Ptr[WlrBuffer]): CInt = extern
+  def helper_launcher_buffer_height(buf: Ptr[WlrBuffer]): CInt = extern
   @name("wlr_scene_buffer_create")
   def helper_scene_buffer_create(parent: Ptr[WlrSceneTree], buf: Ptr[WlrBuffer]): Ptr[WlrSceneBuffer] = extern
   @name("wlr_scene_buffer_set_buffer")
@@ -382,3 +482,66 @@ object Helpers:
   def helper_scene_node_destroy(node: Ptr[WlrSceneNode]): Unit = extern
   @name("xkb_keysym_to_utf32")
   def helper_keysym_to_utf32(keysym: UInt): UInt = extern
+
+  // ── Session lock (ext-session-lock-v1) ────────────────────────────
+  @name("wlr_session_lock_manager_v1_create")
+  def helper_session_lock_manager_create(display: Ptr[WlDisplay]): Ptr[WlrSessionLockManagerV1] = extern
+  def helper_session_lock_manager_get_new_lock(m: Ptr[WlrSessionLockManagerV1]): Ptr[Byte] = extern
+  def helper_session_lock_get_new_surface(lock: Ptr[WlrSessionLockV1]): Ptr[Byte] = extern
+  def helper_session_lock_get_unlock(lock: Ptr[WlrSessionLockV1]): Ptr[Byte] = extern
+  def helper_session_lock_get_destroy(lock: Ptr[WlrSessionLockV1]): Ptr[Byte] = extern
+  @name("wlr_session_lock_v1_send_locked")
+  def helper_session_lock_send_locked(lock: Ptr[WlrSessionLockV1]): Unit = extern
+  @name("wlr_session_lock_v1_destroy")
+  def helper_session_lock_destroy(lock: Ptr[WlrSessionLockV1]): Unit = extern
+  def helper_session_lock_surface_get_output(ls: Ptr[WlrSessionLockSurfaceV1]): Ptr[WlrOutput] = extern
+  def helper_session_lock_surface_get_surface(ls: Ptr[WlrSessionLockSurfaceV1]): Ptr[WlrSurface] = extern
+  def helper_session_lock_surface_get_destroy(ls: Ptr[WlrSessionLockSurfaceV1]): Ptr[Byte] = extern
+  def helper_session_lock_surface_get_map(ls: Ptr[WlrSessionLockSurfaceV1]): Ptr[Byte] = extern
+  @name("wlr_session_lock_surface_v1_configure")
+  def helper_session_lock_surface_configure(ls: Ptr[WlrSessionLockSurfaceV1], w: UInt, h: UInt): UInt = extern
+  def helper_surface_is_lock_surface(surface: Ptr[WlrSurface]): CInt = extern
+
+  // ── xdg-activation-v1 ─────────────────────────────────────────────
+  @name("wlr_xdg_activation_v1_create")
+  def helper_xdg_activation_create(display: Ptr[WlDisplay]): Ptr[WlrXdgActivationV1] = extern
+  def helper_xdg_activation_get_request_activate(a: Ptr[WlrXdgActivationV1]): Ptr[Byte] = extern
+  def helper_xdg_activation_event_get_toplevel(event: Ptr[Byte]): Ptr[WlrXdgToplevel] = extern
+  def helper_seat_keyboard_get_focused_surface(seat: Ptr[WlrSeat]): Ptr[WlrSurface] = extern
+  @name("wlr_scene_subsurface_tree_create")
+  def helper_scene_subsurface_tree_create(parent: Ptr[WlrSceneTree], surface: Ptr[WlrSurface]): Ptr[WlrSceneTree] = extern
+  @name("wlr_scene_node_lower_to_bottom")
+  def helper_scene_node_lower_to_bottom(node: Ptr[WlrSceneNode]): Unit = extern
+
+  // ── Server-side decorations (xdg-decoration) ──────────────────────
+  @name("wlr_xdg_decoration_manager_v1_create")
+  def helper_xdg_decoration_manager_create(display: Ptr[WlDisplay]): Ptr[WlrXdgDecorationManagerV1] = extern
+  def helper_xdg_decoration_manager_get_new(mgr: Ptr[WlrXdgDecorationManagerV1]): Ptr[Byte] = extern
+  def helper_xdg_decoration_get_toplevel(deco: Ptr[WlrXdgToplevelDecorationV1]): Ptr[WlrXdgToplevel] = extern
+  def helper_xdg_decoration_get_request_mode(deco: Ptr[WlrXdgToplevelDecorationV1]): Ptr[Byte] = extern
+  def helper_xdg_decoration_get_destroy(deco: Ptr[WlrXdgToplevelDecorationV1]): Ptr[Byte] = extern
+  /** 0 none, 1 client_side, 2 server_side. */
+  def helper_xdg_decoration_get_requested_mode(deco: Ptr[WlrXdgToplevelDecorationV1]): CInt = extern
+  /** Mode 1 client_side, 2 server_side. 1 when set; 0 before the surface's initial commit (set it then). */
+  def helper_xdg_decoration_set_mode(deco: Ptr[WlrXdgToplevelDecorationV1], mode: CInt): CInt = extern
+  def helper_scene_node_get_destroy(node: Ptr[WlrSceneNode]): Ptr[Byte] = extern
+  @name("wlr_output_schedule_frame")
+  def helper_output_schedule_frame(output: Ptr[WlrOutput]): Unit = extern
+
+  // ── IPC socket hardening ──────────────────────────────────────────
+  /** The connecting peer's uid via SO_PEERCRED, or -1 on error. Never the pid. */
+  def helper_peer_uid(fd: CInt): CInt = extern
+
+  // ── IPC alarms ─────────────────────────────────────────────────────
+  /** The connecting peer's pid via SO_PEERCRED, or -1 on error. Alarm reporting only, never authorization. */
+  def helper_peer_pid(fd: CInt): CInt = extern
+
+  // ── Listener registration, keyboard and xdg-toplevel/surface ─
+  def helper_signal_add(signal: Ptr[Byte], listener: Ptr[Byte]): Unit = extern // wl_signal_add is a macro, keep C stub
+  @name("wlr_seat_set_capabilities")
+  def helper_seat_set_capabilities(seat: Ptr[WlrSeat], caps: UInt): Unit = extern
+  def helper_keyboard_get_modifier_mask(kb: Ptr[WlrKeyboard]): UInt = extern
+  def helper_keyboard_get_raw_keysym(kb: Ptr[WlrKeyboard], keycode: UInt): UInt = extern
+  @name("wlr_xdg_toplevel_send_close")
+  def helper_xdg_toplevel_send_close(toplevel: Ptr[WlrXdgToplevel]): Unit = extern
+  def helper_xdg_surface_schedule_configure(toplevel: Ptr[WlrXdgToplevel]): UInt = extern

@@ -37,7 +37,7 @@ object IdleHandler:
       s   <- Var.get[CompositorState]
       _   <-
         if cfg.idleTimeoutMs > 0 && s.lastActivityMs > 0 && idleElapsed(s.lastActivityMs, nowMs) >= cfg.idleTimeoutMs
-        then Emit.value(ShellEffect.TerminateDisplay)
+        then ChatHandler.endSession
         else ((): Unit < EventHandler.Effects)
     yield ()
 
@@ -45,6 +45,32 @@ object IdleHandler:
   def idleElapsed(lastActivityMs: Long, nowMs: Long): Long =
     val d = nowMs - lastActivityMs
     if d < 0 then d + 0x100000000L else d
+
+  /** The largest delay `wl_event_source_timer_update` accepts, in seconds
+    * (`Int.MaxValue` ms, ~24.8 days). */
+  val MaxTimeoutSeconds: Long = Int.MaxValue / 1000L
+
+  /**
+   * Saturating seconds → milliseconds conversion for the live
+   * `set-idle-timeout` / `set-screen-off-timeout` IPC commands.
+   * `seconds <= 0` disables (`0`); above [[MaxTimeoutSeconds]] clamps to it
+   * instead of overflowing `Long` (`* 1000L`) or wrapping past `Int.MaxValue`
+   * at the shell's `wl_event_source_timer_update` boundary.
+   */
+  def timeoutMs(seconds: Long): Long =
+    if seconds <= 0 then 0L
+    else Math.min(seconds, MaxTimeoutSeconds) * 1000L
+
+  /**
+   * Parse a seconds string from an env var
+   * (`COMPOSITOR_IDLE_SECONDS` / `COMPOSITOR_SCREEN_OFF_SECONDS`, read once at
+   * boot). `None` on anything that is not a valid `Long` — an empty string,
+   * non-numeric text, or a literal outside the `Long` range — leaving the
+   * caller's default untouched. The result still needs [[timeoutMs]] before
+   * use; this only replaces the fragile `trim.toLong` + catch at the FFI
+   * boundary.
+   */
+  def parseSeconds(raw: String): Option[Long] = raw.trim.toLongOption
 
   /**
    * Decide whether the session has been idle long enough to power the screen

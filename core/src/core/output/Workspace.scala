@@ -1,7 +1,7 @@
 package core.output
 
-import core.windows.{WindowList, FocusModel}
-import core.layout.MasterStackConfig
+import core.windows.{WindowId, WindowList, FocusModel}
+import core.layout.{LayoutKind, MasterStackConfig}
 
 /**
  * Per-workspace state. Each output has 9 workspaces, each with its own
@@ -10,11 +10,19 @@ import core.layout.MasterStackConfig
  * Switching workspaces on an output means switching which Workspace is
  * "active" — the shell hides windows from the old workspace and shows
  * windows from the new one.
+ *
+ * `minimized` stacks the workspace's minimized windows, most recent first:
+ * `Super+Ctrl+N` restores its head.
+ *
+ * `layout` is the workspace's layout, cycled by
+ * `Super+Shift+Space` / `Super+Ctrl+Shift+Space`.
  */
 case class Workspace(
   windows:      WindowList,
   focus:        FocusModel,
-  tilingConfig: MasterStackConfig
+  tilingConfig: MasterStackConfig,
+  minimized:    List[WindowId] = Nil,
+  layout:       LayoutKind = LayoutKind.Tile
 )
 
 object Workspace:

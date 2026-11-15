@@ -36,7 +36,7 @@ object MasterStackLayout:
   /**
    * Pure arrange function.
    *
-   * Only mapped windows are tiled (AD-008). Unmapped windows are absent from
+   * Only mapped windows are tiled, minimized and maximized ones not. Unmapped windows are absent from
    * the result map.
    */
   def arrange(
@@ -45,9 +45,7 @@ object MasterStackLayout:
     available: Rect
   ): Map[WindowId, Rect] =
 
-    val mapped: List[WindowId] =
-      windows.ordered.filter(id => windows.get(id).exists(w =>
-        w.mapped && !w.floating && !w.fullscreen))
+    val mapped: List[WindowId] = tiled(windows)
 
     if mapped.isEmpty then Map.empty
     else
@@ -61,6 +59,11 @@ object MasterStackLayout:
         val stackW  = available.w - masterW
         distributeColumn(masterIds, available.x,           available.y, masterW, available.h) ++
         distributeColumn(stackIds,  available.x + masterW, available.y, stackW,  available.h)
+
+  /** The windows a layout places, in order: shown, not floating, fullscreen or maximized. */
+  def tiled(windows: WindowList): List[WindowId] =
+    windows.ordered.filter(id => windows.get(id).exists(w =>
+      w.shown && !w.floating && !w.fullscreen && w.maximized.isEmpty))
 
   /**
    * Distribute `ids` vertically within a column anchored at (x, y) with the

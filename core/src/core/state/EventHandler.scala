@@ -13,7 +13,8 @@ import core.windows.FocusModel
  * as `A < Effects` pipelines, with [[InputHandler]] the dispatcher that routes
  * each `InputEvent` to its owner; the compositor shell calls [[run]] /
  * [[runAbort]] to interpret one, getting back the new state, collected
- * effects, and result value.
+ * effects, and result value. Both runners clear the urgency of every window
+ * the run gives keyboard focus ([[UrgencyHandler.clearFocused]]).
  *
  * What lives here is only the cross-cutting glue: the [[Effects]] alias, the
  * two runners, the trivial grab-state setters, and the shared
@@ -36,7 +37,7 @@ object EventHandler:
         }
       }
     val (newState, (effects, result)) = handled.eval
-    (newState, effects, result)
+    (UrgencyHandler.clearFocused(newState, effects), effects, result)
 
   def runAbort[E: ConcreteTag, A](config: CompositorConfig, state: CompositorState)(
     pipeline: A < (Effects & Abort[E])
@@ -50,7 +51,7 @@ object EventHandler:
         }
       }
     val (newState, (effects, result)) = handled.eval
-    (newState, effects, result)
+    (UrgencyHandler.clearFocused(newState, effects), effects, result)
 
   // ── Grab state ──────────────────────────────────────────────────────
 
@@ -61,6 +62,13 @@ object EventHandler:
     Var.update[CompositorState](s => s.copy(grabState = None)).unit
 
   // ── Shared emit helpers ─────────────────────────────────────────────
+
+  /**
+   * The result of an action that does nothing: no effect, so keyboard focus
+   * stays where it is. Never answer a no-op with
+   * `ClearKeyboardFocus`.
+   */
+  val noOp: Unit < Any = ()
 
   /**
    * Emit the keyboard-focus effect implied by a focus model: focus the

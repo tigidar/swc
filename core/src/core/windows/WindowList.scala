@@ -34,6 +34,32 @@ case class WindowList private (
       case None    => this
       case Some(s) => WindowList(stateMap + (id -> s.copy(mapped = mapped)), insertionOrder)
 
+  /**
+   * Exchange `id` with the mapped window `delta` steps away (wrapping) in
+   * the mapped sub-order of `ordered` (awesome `client.swap.byidx`).
+   * Unmapped and minimized windows keep their places. Unchanged when `id` is absent or
+   * unmapped, or fewer than two windows are mapped.
+   */
+  def swapByIdx(id: WindowId, delta: Int): WindowList =
+    val mapped = insertionOrder.filter(i => stateMap.get(i).exists(_.shown))
+    val idx    = mapped.indexOf(id)
+    if idx < 0 || mapped.size < 2 then this
+    else
+      swap(id, mapped(Math.floorMod(idx + delta, mapped.size)))
+
+  /**
+   * Exchange `id` with the master, the first mapped window of `ordered`
+   * (awesome `c:swap(awful.client.getmaster())`). Unchanged when
+   * `id` is absent, unmapped, or already the master.
+   */
+  def swapToMaster(id: WindowId): WindowList =
+    if !stateMap.get(id).exists(_.shown) then this
+    else insertionOrder.find(i => stateMap.get(i).exists(_.shown)).fold(this)(swap(id, _))
+
+  private def swap(id: WindowId, other: WindowId): WindowList =
+    if other == id then this
+    else WindowList(stateMap, insertionOrder.map(i => if i == id then other else if i == other then id else i))
+
   /** Look up a window by id. */
   def get(id: WindowId): Option[WindowState] = stateMap.get(id)
 

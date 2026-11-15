@@ -19,16 +19,16 @@ class KeyActionHandlerSpec extends FunSuite, StateHarness:
     val s0 = stateWithOutput
     val (s1, _, id) = run(s0)(WindowHandler.createWindow(Some("w"), None))
     val (s2, _, _) = run(s1)(WindowHandler.mapWindow(id, out1, Some("w"), None))
-    val superQ = KeyEvent(KeySym(0x0071), Modifiers.Super, Pressed)
-    val (_, effects, handled) = run(s2)(KeyActionHandler.handleKey(superQ))
+    val superShiftC = KeyEvent(KeySym(0x0063), Modifiers.Super | Modifiers.Shift, Pressed)
+    val (_, effects, handled) = run(s2)(KeyActionHandler.handleKey(superShiftC))
     assert(handled)
     assert(effects.toSeq.contains(ShellEffect.CloseWindow(id)))
   }
 
   test("handleKey ExitCompositor emits TerminateDisplay") {
     val s0 = stateWithOutput
-    val superEsc = KeyEvent(KeySym(0xff1b), Modifiers.Super, Pressed)
-    val (_, effects, handled) = run(s0)(KeyActionHandler.handleKey(superEsc))
+    val superShiftQ = KeyEvent(KeySym(0x0071), Modifiers.Super | Modifiers.Shift, Pressed)
+    val (_, effects, handled) = run(s0)(KeyActionHandler.handleKey(superShiftQ))
     assert(handled)
     assert(effects.toSeq.contains(ShellEffect.TerminateDisplay))
   }
@@ -39,6 +39,15 @@ class KeyActionHandlerSpec extends FunSuite, StateHarness:
     val (_, effects, handled) = run(s0)(KeyActionHandler.handleKey(plainA))
     assert(!handled)
     assert(effects.isEmpty)
+  }
+
+  test("handleKey Super+S spawns the overlay rendered from the keymap help and the mouse chords") {
+    val customCfg = CompositorConfig.default.copy(terminalCmd = "alacritty")
+    val superS = KeyEvent(KeySym(0x0073), Modifiers.Super, Pressed)
+    val (_, effects, handled) = EventHandler.run(customCfg, stateWithOutput)(KeyActionHandler.handleKey(superS))
+    assert(handled)
+    assertEquals(effects.toSeq, Seq(ShellEffect.SpawnProcess(List(
+      "alacritty", "-T", "SWC Keybindings", "-e", "sh", "-c", HelpText.render(KeyBindingMap.default.help ++ MouseBinding.help)))))
   }
 
   // ── Keybinding: move window to output ───────────────────────────────
@@ -95,6 +104,21 @@ class KeyActionHandlerSpec extends FunSuite, StateHarness:
     assertEquals(s3.outputs(out1).activeWorkspace, WorkspaceId(2))
     // Window on workspace 1 should be hidden
     assert(effects.toSeq.contains(ShellEffect.HideWindow(id)))
+  }
+
+  test("Super+Right / Super+Left step to the next / previous workspace") {
+    val s0 = stateWithOutput
+    // Super+Right (XKB_Right = 0xff53)
+    val (s1, _, handledRight) = run(s0)(KeyActionHandler.handleKey(KeyEvent(KeySym(0xff53), Modifiers.Super, Pressed)))
+    assert(handledRight)
+    assertEquals(s1.outputs(out1).activeWorkspace, WorkspaceId(2))
+    // Super+Left (XKB_Left = 0xff51) brings it back
+    val (s2, _, handledLeft) = run(s1)(KeyActionHandler.handleKey(KeyEvent(KeySym(0xff51), Modifiers.Super, Pressed)))
+    assert(handledLeft)
+    assertEquals(s2.outputs(out1).activeWorkspace, WorkspaceId(1))
+    // And once more wraps to workspace 9
+    val (s3, _, _) = run(s2)(KeyActionHandler.handleKey(KeyEvent(KeySym(0xff51), Modifiers.Super, Pressed)))
+    assertEquals(s3.outputs(out1).activeWorkspace, WorkspaceId(9))
   }
 
   test("Super+Shift+3 moves focused window to workspace 3") {

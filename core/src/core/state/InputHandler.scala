@@ -29,6 +29,31 @@ object InputHandler:
     yield ()
 
   /**
+   * Dispatch a key event, then feed the key to the launcher when the
+   * launcher was already open **before** the event arrived; the
+   * chat overlay follows the same rule, the launcher first.
+   *
+   * Testing "open after" would double-dispatch the trigger chord: `Super+R`
+   * would open the launcher and then type `r` into it, and a chord such as
+   * `Super+Escape` would open it and cancel it at once. `launcherInput` is
+   * by-name so the shell's XKB conversion only runs when the launcher reads it.
+   */
+  def handleKey(event: InputEvent, launcherInput: => Option[LauncherInput])(using Frame): Unit < Effects =
+    for
+      s0 <- Var.get[CompositorState]
+      launcherWasOpen = s0.launcherText.isDefined
+      chatWasOpen     = s0.chat.open
+      _  <- handle(event)
+      _  <- event match
+        case _: InputEvent.KeyPress if launcherWasOpen || chatWasOpen =>
+          launcherInput match
+            case Some(input) if launcherWasOpen => LauncherHandler.handleInput(input).unit
+            case Some(input)                    => ChatHandler.handleInput(input).unit
+            case None                           => ((): Unit < Effects)
+        case _ => ((): Unit < Effects)
+    yield ()
+
+  /**
    * Reset the idle timer for genuine user input (keyboard / pointer).
    *
    * Window and output lifecycle events are not user activity and must not
@@ -64,6 +89,10 @@ object InputHandler:
       case InputEvent.OutputRemoved(id)       => OutputHandler.removeOutput(id)
       case InputEvent.UsableAreaChanged(id, area) =>
         OutputHandler.updateUsableArea(id, area)
+      case InputEvent.WindowGeometryChanged(id, geometry) =>
+        WindowHandler.updateGeometry(id, geometry)
+      case InputEvent.OutputGeometryChanged(id, width, height, layoutX, layoutY) =>
+        OutputHandler.updateOutputGeometry(id, width, height, layoutX, layoutY)
 
       // Keyboard device lifecycle — delegate to KeyboardHandler
       case InputEvent.KeyboardAdded(id)     => KeyboardHandler.added(id)
@@ -75,8 +104,11 @@ object InputHandler:
 
       // Window lifecycle — delegate to WindowHandler
       case _: InputEvent.WindowCreated      => ((): Unit < Effects)
-      case InputEvent.WindowMapped(id, oid, title, appId) =>
-        WindowHandler.mapWindow(id, oid, title, appId)
+      case InputEvent.WindowMapped(id, oid, title, appId, clientPid) =>
+        WindowHandler.mapWindow(id, oid, title, appId, clientPid)
+      case InputEvent.ScratchClaimant(pid)  => ScratchHandler.setClaimant(pid)
+      case InputEvent.WindowPropsChanged(id, title, appId) =>
+        WindowHandler.updateProps(id, title, appId)
       case InputEvent.WindowUnmapped(id)    => WindowHandler.unmapWindow(id)
       case InputEvent.WindowDestroyed(id)   => WindowHandler.destroyWindow(id)
       case InputEvent.RequestMove(id, cx, cy, wx, wy) =>
@@ -84,10 +116,21 @@ object InputHandler:
       case InputEvent.RequestResize(id, edges, cx, cy, wx, wy, ww, wh) =>
         EventHandler.beginGrab(GrabState.Resizing(id, cx, cy, wx, wy, ww, wh, edges))
       case _: InputEvent.RequestFullscreen  => WindowActions.toggleFullscreen
+      case InputEvent.RequestMinimize(id)   => WindowActions.minimize(id)
+      case InputEvent.RequestMaximize(id, on) =>
+        WindowActions.setMaximized(id, Option.when(on)(core.windows.Maximize.Both))
+      case InputEvent.RequestActivate(id)   => UrgencyHandler.activationRequest(id)
 
       // Pointer events — delegate to PointerHandler
       case e: InputEvent.PointerMoved       => PointerHandler.moved(e)
       case e: InputEvent.PointerButton      => PointerHandler.button(e)
+
+      // Launcher $PATH scan result — delegate to LauncherHandler
+      case InputEvent.LauncherCandidates(names, complete) => LauncherHandler.setCandidates(names, complete)
+
+      // Agent / echo answers to a chat query — delegate to ChatHandler
+      case InputEvent.Chat(e) => ChatHandler.handleEvent(e)
+      case InputEvent.AgentNotice(message, ends) => ChatHandler.notice(message, ends)
 
   /** Allocate a new `WindowId`. Delegates to `WindowHandler.createWindow`. */
   def handleNewWindow(title: Option[String], appId: Option[String])(using Frame): WindowId < Effects =

@@ -19,7 +19,10 @@ case class OutputInfo(
   layoutY:         Int,
   usableArea:      Rect,
   activeWorkspace: WorkspaceId,
-  workspaces:      Map[WorkspaceId, Workspace]
+  workspaces:      Map[WorkspaceId, Workspace],
+  // The workspace viewed before the active one (awesome tag
+  // history); set by every real switch, read by `Super+Shift+R`.
+  previousWorkspace: Option[WorkspaceId] = None
 ):
 
   /** The currently active workspace on this output. */
