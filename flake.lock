@@ -16,9 +16,60 @@
         "type": "github"
       }
     },
+    "pixfont": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794745536,
+        "narHash": "sha256-MDxmPobyvp2/CCktmPylqqzvx7XGwq5ZHJqYlNfGz8U=",
+        "owner": "tigidar",
+        "repo": "pixfont",
+        "rev": "d64103964b92ee2797ae0a54b3039bf6bcba03b6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tigidar",
+        "repo": "pixfont",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "pixfont": "pixfont",
+        "swc-ipc": "swc-ipc",
+        "zipper": "zipper"
+      }
+    },
+    "swc-ipc": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794746086,
+        "narHash": "sha256-i/Xo43NWAhZQu5182GzPRlPcKnN9fqcM+oPh/ZFKb8g=",
+        "owner": "tigidar",
+        "repo": "swc-ipc",
+        "rev": "66b8e5fad2a3224afdffd3c984827445e7de21c0",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tigidar",
+        "repo": "swc-ipc",
+        "type": "github"
+      }
+    },
+    "zipper": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794745340,
+        "narHash": "sha256-8nOyv9DkFsX0Hm4PTfBN7nRZ7RwnXhfRy8dT0s9SOrA=",
+        "owner": "tigidar",
+        "repo": "zipper",
+        "rev": "25d8ef2aa467c2a37df91ca6f25f87e7178e0bc5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tigidar",
+        "repo": "zipper",
+        "type": "github"
       }
     }
   },
