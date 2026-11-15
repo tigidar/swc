@@ -11,20 +11,35 @@ import mill.scalanativelib.api._
 
 val strictOptions = Seq("-Werror")
 
+// Sibling build roots: swc-ipc (the IPC protocol), pixfont (bitmap text) and
+// zipper (the tree cursor) are compiled by source into `core`. A clone beside
+// this repository wins, so an edit there is built at once. Without one, the
+// copy that flake.lock pins is used: `nix develop` exports its store path as
+// SWC_SIBLING_<NAME>.
+def siblingRoot(env: Map[String, String], name: String): os.Path =
+  val beside = mill.api.BuildCtx.workspaceRoot / os.up / name
+  val key = "SWC_SIBLING_" + name.toUpperCase.replace('-', '_')
+  if os.isDir(beside) then beside
+  else env.get(key).filter(_.nonEmpty).map(os.Path(_)).getOrElse(
+    sys.error(s"sibling repository '$name' not found: run Mill inside `nix develop` (it sets $key), or clone $name to $beside"))
+
 trait CoreModule extends ScalaModule:
   def scalaVersion = build.deps.Platform.scala
-  // The IPC protocol: sources of the sibling build root ../swc-ipc
-  // (cross-build-root source sharing). moduleDir is
-  // core/<platform>, so three hops land beside this repository. The bitmap-text
-  // library ../pixfont the same way (its Native-only `src-native`
-  // joins `core.native` below; `core.jvm` must never see `scalanative.unsafe`).
-  override def sources = Task.Sources(
-    moduleDir / os.up / "src",
-    moduleDir / os.up / os.up / os.up / "swc-ipc" / "ipc" / "src",
-    moduleDir / os.up / os.up / os.up / "pixfont" / "font" / "src",
-    // The sidebar tree's cursor (`zipper.tree.Loc`), zero dependencies.
-    moduleDir / os.up / os.up / os.up / "zipper" / "zipper" / "src"
-  )
+  def ownSources = Task.Sources(moduleDir / os.up / "src")
+  // An input, not `Task.Sources`: the directories depend on the environment.
+  // It is read again on every run, so an edit in a sibling clone is seen.
+  def siblingSources = Task.Input {
+    val env = Task.env
+    Seq(
+      siblingRoot(env, "swc-ipc") / "ipc" / "src",
+      siblingRoot(env, "pixfont") / "font" / "src",
+      // The sidebar tree's cursor (`zipper.tree.Loc`), zero dependencies.
+      siblingRoot(env, "zipper") / "zipper" / "src"
+    ).map(PathRef(_))
+  }
+  // pixfont's Native-only `src-native` joins `core.native` below; `core.jvm`
+  // must never see `scalanative.unsafe`.
+  override def sources = Task { ownSources() ++ siblingSources() }
   override def scalacOptions = super.scalacOptions() ++ strictOptions
   def mvnDeps = Seq(
     build.deps.Deps.jsoniterScalaCore,
@@ -37,11 +52,10 @@ object core extends Module:
     object test extends ScalaTests:
       override def sources = Task.Sources(moduleDir / os.up / os.up / "test" / "src")
       // `RasterSpec` replays pixfont's pixel-gate fixtures
-      // (`../pixfont/font/test/resources/fixtures`) through `Raster.ints`.
-      // moduleDir is core/jvm/test, so four hops land beside this repository.
+      // (`font/test/resources/fixtures` in pixfont) through `Raster.ints`.
       override def forkEnv = Task {
         super.forkEnv() ++ Map("SWC_PIXFONT_FIXTURES" ->
-          (moduleDir / os.up / os.up / os.up / os.up / "pixfont" / "font" / "test" / "resources" / "fixtures").toString,
+          (siblingRoot(Task.env, "pixfont") / "font" / "test" / "resources" / "fixtures").toString,
           // `ConfigOverridesSpec` reads the settings tree's keys from the Nix module.
           "SWC_DESKTOP_CONFIG_NIX" -> (moduleDir / os.up / os.up / os.up / "nix" / "modules" / "desktop-config.nix").toString,
           // `FormatSinkSpec` greps the rendered format's call sites across the repo's sources.
@@ -57,11 +71,11 @@ object core extends Module:
     def scalaNativeVersion = build.deps.Platform.scalaNative
     // Native-only platform dirs: swc's `RasterNative` (the `Ptr[Int]` sink) and
     // pixfont's `BlitNative` it instantiates.
-    def nativeSrc = Task.Sources(
-      moduleDir / os.up / "src-native",
-      moduleDir / os.up / os.up / os.up / "pixfont" / "font" / "src-native"
-    )
-    override def sources = Task { super.sources() ++ nativeSrc() }
+    def nativeSrc = Task.Sources(moduleDir / os.up / "src-native")
+    def siblingNativeSrc = Task.Input {
+      Seq(PathRef(siblingRoot(Task.env, "pixfont") / "font" / "src-native"))
+    }
+    override def sources = Task { super.sources() ++ nativeSrc() ++ siblingNativeSrc() }
 
 object compositor extends ScalaNativeModule {
   def scalaVersion = build.deps.Platform.scala

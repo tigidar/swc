@@ -5,7 +5,10 @@ NIX_FLAGS ?=
 # caller sets NIX_FLAGS (the devShell never reads them). NIX_SIBLINGS= builds the pin.
 # The directory that holds this repository and its sibling build roots.
 SIBLING_ROOT := $(abspath $(CURDIR)/..)
-NIX_SIBLINGS_DEFAULT := --override-input swc-ipc path:$(SIBLING_ROOT)/swc-ipc --override-input pixfont path:$(SIBLING_ROOT)/pixfont --override-input zipper path:$(SIBLING_ROOT)/zipper
+# Only a sibling that is cloned there replaces its pin: with no clone, nix
+# builds the commit in flake.lock, and build.mill reads the same commit
+# from the path that the devShell exports.
+NIX_SIBLINGS_DEFAULT := $(foreach n,swc-ipc pixfont zipper,$(if $(wildcard $(SIBLING_ROOT)/$(n)/.),--override-input $(n) path:$(SIBLING_ROOT)/$(n)))
 NIX_SIBLINGS ?= $(NIX_SIBLINGS_DEFAULT)
 NIX_SHELL := nix develop $(NIX_FLAGS) --command
 NIX_BUILD := nix build $(NIX_FLAGS) $(NIX_SIBLINGS)
@@ -212,9 +215,14 @@ apply-live-names-test: build ## Check swc-apply-live's $$SWCMSG calls name real 
 
 # The Spleen tables live in ../pixfont (compiled by source into core);
 # its GlyphPresenceSuite asserts the Latin-1 glyphs strut needs (Æ Ø Å æ ø å ° A)
-# and the Box Drawing corners. Non-hermetic: runs in the sibling build root.
+# and the Box Drawing corners. Non-hermetic: runs in the sibling build root,
+# and is skipped when that clone is absent.
 font-check: ## Check the pixfont Spleen tables have the Latin-1 glyphs strut needs
-	cd ../pixfont && nix develop --command mill --no-daemon font.jvm.test.testOnly pixfont.GlyphPresenceSuite
+	@if [ -d ../pixfont ]; then \
+	  cd ../pixfont && nix develop --command mill --no-daemon font.jvm.test.testOnly pixfont.GlyphPresenceSuite; \
+	else \
+	  echo "font-check: SKIP — pixfont is not cloned beside this repository; its glyph suite runs in its own repository"; \
+	fi
 
 vm-test: build ## Run NixOS VM compositor test
 	nix build $(NIX_FLAGS) $(NIX_SIBLINGS) --impure .#checks.x86_64-linux.compositor-vm-test --print-build-logs

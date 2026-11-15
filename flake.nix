@@ -82,6 +82,14 @@
           openssl
         ];
 
+        # The sibling build roots that flake.lock pins. build.mill reads a
+        # sibling from the directory beside this repository when one is
+        # there, else from these store paths: `nix develop` alone is enough
+        # to build with Mill.
+        SWC_SIBLING_SWC_IPC = "${swc-ipc}";
+        SWC_SIBLING_PIXFONT = "${pixfont}";
+        SWC_SIBLING_ZIPPER = "${zipper}";
+
         # Help clang find system headers
         LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
 

@@ -226,15 +226,18 @@ processes. The `ipcSockets` config key changes the grants.
 | Repository | What it is | Compiled into `core` from |
 |---|---|---|
 | [swc](https://github.com/tigidar/swc) | this repository: six Mill modules, Nix packaging, checks | |
-| [swc-ipc](https://github.com/tigidar/swc-ipc) | the IPC protocol: commands, replies, JSON codec, capability tiers | `../swc-ipc/ipc/src` |
-| [pixfont](https://github.com/tigidar/pixfont) | bitmap fonts (Spleen 16x32 and 8x16) and a pure glyph blitter | `../pixfont/font/src`, `font/src-native` |
-| [zipper](https://github.com/tigidar/zipper) | a tree zipper, the cursor of the agent view's sidebar tree | `../zipper/zipper/src` |
+| [swc-ipc](https://github.com/tigidar/swc-ipc) | the IPC protocol: commands, replies, JSON codec, capability tiers | `ipc/src` |
+| [pixfont](https://github.com/tigidar/pixfont) | bitmap fonts (Spleen 16x32 and 8x16) and a pure glyph blitter | `font/src`, `font/src-native` |
+| [zipper](https://github.com/tigidar/zipper) | a tree zipper, the cursor of the agent view's sidebar tree | `zipper/src` |
 
 `build.mill` adds the three source directories to `core`, so they compile
-with swc's code and flags; in a clone the four repositories sit side by side
-([Build from source](#build-from-source)). `flake.nix` takes them as inputs
-(`github:tigidar/<name>`, `flake = false`) pinned by `flake.lock`, so with Nix
-you clone nothing.
+with swc's code and flags. It reads each repository from a clone beside this
+one (`../swc-ipc`, `../pixfont`, `../zipper`) when there is one, and else from
+the commit that `flake.lock` pins. `flake.nix` takes the three as inputs
+(`github:tigidar/<name>`, `flake = false`), so you clone nothing: `nix build`
+copies them into the build, and `nix develop` exports their store paths as
+`SWC_SIBLING_SWC_IPC`, `SWC_SIBLING_PIXFONT` and `SWC_SIBLING_ZIPPER`
+([Build from source](#build-from-source)).
 
 ## Install
 
@@ -379,21 +382,32 @@ the configuration keys of the same name ([Configuration](#configuration)).
 
 With `SWC_HEADLESS_OUTPUTS=N`, swc needs no display and no GPU: it creates N
 virtual outputs of 1920x1080 (`HEADLESS-1` and up) with no input devices. The
-first line opens a new shell; type the others in it:
+second line opens a new shell; type the others in it:
 
 ```bash
-nix shell github:tigidar/swc github:tigidar/swc#swcmsg nixpkgs#grim
+swc=github:tigidar/swc
+nix shell $swc $swc#swcmsg nixpkgs#grim nixpkgs#weston
 export XDG_RUNTIME_DIR=$(mktemp -d)
 SWC_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman compositor &
 sleep 1
 export WAYLAND_DISPLAY=wayland-0
 swcmsg get-status
+weston-smoke & weston-flower &
+sleep 2
+swcmsg list-windows
 grim -o HEADLESS-1 shot.png
+kill %2 %3
 kill %1
 rm -r "$XDG_RUNTIME_DIR"
 ```
 
-`kill %1` stops swc: it handles `SIGTERM` and exits 0.
+`swcmsg list-windows` shows the two demo clients tiled: one at `x` 0, 1056
+pixels wide, the other at `x` 1056, 864 pixels wide. `shot.png` is a picture
+of the output. `kill %1` stops swc: it handles `SIGTERM` and exits 0.
+
+The two weston clients need no font. A terminal such as `foot` needs a
+monospace font on the machine; with no font installed it prints
+`failed to match font` and opens no window.
 
 wlroots can also open swc as a window inside an existing Wayland or X11
 session, when `WAYLAND_DISPLAY` or `DISPLAY` is set; no check covers that.
@@ -901,9 +915,10 @@ core            pure Scala: core.jvm (tests), core.native
 `core/` is the window manager without the display server, plus the pure
 halves of IPC, configuration, the panel and the agent window. It has no
 wlroots, Wayland or C binding, so all of it is tested on the JVM. It depends
-on `kyo-prelude` and `jsoniter-scala` and compiles `../swc-ipc/ipc/src`,
-`../pixfont/font/src` and `../zipper/zipper/src` with its own sources.
-`core.native` adds two native-only roots: `../pixfont/font/src-native` and
+on `kyo-prelude` and `jsoniter-scala` and compiles `ipc/src` of swc-ipc,
+`font/src` of pixfont and `zipper/src` of zipper with its own sources
+([Repositories at build time](#repositories-at-build-time)).
+`core.native` adds two native-only roots: pixfont's `font/src-native` and
 `core/src-native/core/widget/RasterNative.scala`, which draws into a pointer.
 
 #### core package map
@@ -1715,17 +1730,17 @@ shell. `vm/interactive.nix` has no `strut`, `grim` or locker.
 ## Build from source
 
 `build.mill` compiles three sibling repositories by source
-([Repositories at build time](#repositories-at-build-time)). Clone all four
-side by side and enter the development shell:
+([Repositories at build time](#repositories-at-build-time)). The development
+shell brings the commit of each one that `flake.lock` pins, so one clone is
+enough:
 
 ```bash
-mkdir swc-src && cd swc-src
 git clone https://github.com/tigidar/swc
-git clone https://github.com/tigidar/swc-ipc
-git clone https://github.com/tigidar/pixfont
-git clone https://github.com/tigidar/zipper
 cd swc && nix develop
 ```
+
+To change a sibling, clone it beside `swc` (as `../swc-ipc`, `../pixfont` or
+`../zipper`). Mill then compiles that directory in place of the pin.
 
 The shell has Mill on JDK 25, clang, wlroots 0.19, wasmtime and wasm-tools.
 Run Mill only inside it; `mill shutdown` stops a server started elsewhere.
@@ -1733,9 +1748,10 @@ Run Mill only inside it; `mill shutdown` stops a server started elsewhere.
 `agentui` into `out/<module>/nativeLink.dest/out`. `mill strutlib.nativeLink`
 proves strutlib links alone.
 
-The `Makefile` adds `--override-input <name> path:<abs>/../<name>` for the
-three siblings to its `nix build` and `nix run` calls (`NIX_SIBLINGS`, empty
-to build the pins in `flake.lock`). `nix develop` needs none.
+For each sibling that is cloned beside `swc`, the `Makefile` adds
+`--override-input <name> path:<abs>/../<name>` to its `nix build` and
+`nix run` calls (`NIX_SIBLINGS`; empty builds the pins in `flake.lock`).
+`nix develop` needs none.
 `make vm-check` passes `--max-jobs 1` (`VM_NIX_FLAGS=` lifts it): four
 parallel native links need more than 13 GiB. `vm`, `vm-test`, `ipc-test`,
 `multi-monitor-test` and `idle-lock-test` do not pass it.
@@ -1751,7 +1767,7 @@ parallel native links need more than 13 GiB. `vm`, `vm-test`, `ipc-test`,
 | `make unit-test` | `mill shutdown`, then `mill core.jvm.test` |
 | `make <check>` | `build`, then `checks/<check>.sh` in the dev shell |
 | `make fixture` | the WASM test plugins into `out/wasm-fixtures/` |
-| `make font-check` | pixfont's glyph test, run in `../pixfont` |
+| `make font-check` | pixfont's glyph test, run in `../pixfont`; skipped when pixfont is not cloned there |
 | `make vm` | `build`, then the interactive VM |
 | `make vm-test` | `build`, then `compositor-vm-test` |
 | `make ipc-test` | `build`, then `ipc-test` |
@@ -1814,7 +1830,8 @@ Open an issue before a large change. One topic per pull request. The pull
 request states which tests ran. Contributions are licensed under Apache-2.0,
 the license of the repository.
 
-1. Clone the four repositories ([Build from source](#build-from-source)).
+1. Clone swc, and the sibling that you change if there is one
+   ([Build from source](#build-from-source)).
 2. In `nix develop`, run `mill core.jvm.test` for a green start.
 3. Change the code with its test.
 4. Run the JVM tests, then the checks of the area you touched.
@@ -1883,8 +1900,8 @@ fails the build on every warning, including a non-exhaustive match.
 2. In `swc-ipc`: tests in `CapabilitySpec`, `IpcCodecSpec` and
    `IpcCodecProps`, and a row in the command table of its `README.md`.
 3. Merge the `swc-ipc` change first, then run `nix flake update swc-ipc` in
-   swc and commit `flake.lock` (locally, Mill and `NIX_SIBLINGS` build the
-   sibling working tree).
+   swc and commit `flake.lock` (locally, with `swc-ipc` cloned beside swc,
+   Mill and `NIX_SIBLINGS` build its working tree).
 4. A case in `IpcDispatch.dispatch` (tests `IpcSpec`, `IpcGateSpec`); an
    effect-first reply joins `IpcServer.runLine` (precedent `GammaSet`).
 5. A `buildJson` case in `swcmsg` through `IpcCodec.encodeCommand` (precedent
